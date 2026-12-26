@@ -8,6 +8,7 @@
 #   PY_ZH    Python 3 with Pillow installed (default: python3)
 #   ASPECT   widescreen display aspect baked into the app's Info.plist, e.g.
 #            ./tools/zh/build_zh.sh 16:9  or  NFS_ZH_ASPECT=1.7778 ...
+#            The app starts directly in that wide mode (NFS_WIDE_FORCE=1).
 #            (auto/default: follow the current display dynamically)
 #   NFS_ZH_SRC_APP / NFS_ZH_DST_APP / NFS_ZH_BIN / NFS_ZH_FONT  override paths
 set -e

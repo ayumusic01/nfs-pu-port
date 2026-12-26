@@ -111,15 +111,17 @@ def set_wide_aspect(app, aspect):
     env = pl.setdefault("LSEnvironment", {})
     if aspect is None:
         env.pop("NFS_WIDE_ASPECT", None)
+        env.pop("NFS_WIDE_FORCE", None)
         if not env:
             pl.pop("LSEnvironment", None)
     else:
         env["NFS_WIDE_ASPECT"] = "%.4f" % aspect
+        env["NFS_WIDE_FORCE"] = "1"
     with open(plist, "wb") as f:
         plistlib.dump(pl, f, sort_keys=True)
     if aspect is not None:
         w = (int(round(480 * aspect / 4.0) * 4))
-        print("wide aspect: %.4f -> widescreen option %dx480" % (aspect, w))
+        print("wide aspect: %.4f -> widescreen %dx480 (forced at startup)" % (aspect, w))
     else:
         print("wide aspect: auto (follows the current display)")
 

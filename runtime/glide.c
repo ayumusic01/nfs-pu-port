@@ -357,6 +357,10 @@ void glide_set_wide_mode(uint32_t driver_base) {
 }
 K(grSstWinOpen) { flush_batch();   /* (hwnd, resolution, refresh, colorFormat, origin, nColBuffers, nAuxBuffers) */
     int r = (int)a[1];
+    /* NFS_WIDE_FORCE=1 (together with NFS_WIDE_ASPECT) opens the Glide window
+       directly in the resized wide mode instead of the saved 4:3 default. */
+    const char *fw = getenv("NFS_WIDE_FORCE");
+    if (fw && atoi(fw) && RES[0xa][0] > 640) r = 0xa;
     if (r < 0 || r >= NRES) { LOG("grSstWinOpen: resolution %d", r); r = 7; }
     win_w = RES[r][0]; win_h = RES[r][1];
     origin_lower = a[4] == 1;
