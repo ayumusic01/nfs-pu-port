@@ -6,6 +6,9 @@
 #   FULL=1   re-run the full x86->C recompilation with the Chinese reader patch
 #   JOBS=n   parallel compile jobs (default 12)
 #   PY_ZH    Python 3 with Pillow installed (default: python3)
+#   ASPECT   widescreen display aspect baked into the app's Info.plist, e.g.
+#            ./tools/zh/build_zh.sh 16:9  or  NFS_ZH_ASPECT=1.7778 ...
+#            (auto/default: follow the current display dynamically)
 #   NFS_ZH_SRC_APP / NFS_ZH_DST_APP / NFS_ZH_BIN / NFS_ZH_FONT  override paths
 set -e
 cd "$(dirname "$0")/../.."
@@ -13,6 +16,11 @@ cd "$(dirname "$0")/../.."
 PY=${PY:-tools/venv/bin/python}
 PY_ZH=${PY_ZH:-python3}
 CFLAGS="-O2 -frounding-math -ffp-contract=off -Wall -Wno-unused-label -Wno-unused-variable -Wno-unused-function"
+
+if [ "$#" -gt 0 ] && [ -z "${NFS_ZH_ASPECT:-}" ]; then
+  NFS_ZH_ASPECT="$1"
+fi
+export NFS_ZH_ASPECT
 
 if [ "${FULL:-0}" = 1 ]; then
   NFS_ZH=1 JOBS=${JOBS:-12} ./recomp/build_nfs5.sh

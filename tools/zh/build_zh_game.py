@@ -6,9 +6,9 @@ Uses:
   - FNTF fonts extended with CJK glyphs (zh_font.py)
   - festrings.loc English block rewritten with NUL-free escaped Chinese (zh_dict.py)
 
-Environment overrides: NFS_ZH_SRC_APP, NFS_ZH_DST_APP, NFS_ZH_BIN
+Environment overrides: NFS_ZH_SRC_APP, NFS_ZH_DST_APP, NFS_ZH_BIN, NFS_ZH_ASPECT
 """
-import os, sys, re, struct, glob, shutil
+import os, sys, re, struct, glob, shutil, plistlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 WORKSPACE = os.path.dirname(REPO)
@@ -88,6 +88,41 @@ def enc(s):
             out.append(u)
     return bytes(out)
 
+def parse_aspect(text):
+    """Parse NFS_ZH_ASPECT: auto/none -> None, or a decimal / W:H / W/H ratio."""
+    s = (text or "").strip().lower()
+    if s in ("", "auto", "none", "0", "default"):
+        return None
+    s = s.replace(":", "/")
+    if "/" in s:
+        a, b = s.split("/", 1)
+        v = float(a) / float(b)
+    else:
+        v = float(s)
+    if not 1.0 < v < 4.0:
+        raise ValueError("NFS_ZH_ASPECT must be between 1.0 and 4.0 (got %r)" % text)
+    return v
+
+def set_wide_aspect(app, aspect):
+    """Bake NFS_WIDE_ASPECT into Info.plist LSEnvironment so Finder/open honor it."""
+    plist = os.path.join(app, "Contents", "Info.plist")
+    with open(plist, "rb") as f:
+        pl = plistlib.load(f)
+    env = pl.setdefault("LSEnvironment", {})
+    if aspect is None:
+        env.pop("NFS_WIDE_ASPECT", None)
+        if not env:
+            pl.pop("LSEnvironment", None)
+    else:
+        env["NFS_WIDE_ASPECT"] = "%.4f" % aspect
+    with open(plist, "wb") as f:
+        plistlib.dump(pl, f, sort_keys=True)
+    if aspect is not None:
+        w = (int(round(480 * aspect / 4.0) * 4))
+        print("wide aspect: %.4f -> widescreen option %dx480" % (aspect, w))
+    else:
+        print("wide aspect: auto (follows the current display)")
+
 def main():
     b = open(PATCH_LOC, "rb").read()
     off = struct.unpack_from("<7I", b, 16)[0]
@@ -122,6 +157,7 @@ def main():
         shutil.rmtree(DST_APP)
     shutil.copytree(SRC_APP, DST_APP, symlinks=True)
     shutil.copy2(BIN, os.path.join(DST_APP, "Contents", "MacOS", "nfspu"))
+    set_wide_aspect(DST_APP, parse_aspect(os.environ.get("NFS_ZH_ASPECT")))
     game = os.path.join(DST_APP, "Contents", "Resources", "game")
 
     # 1) patch fonts
