@@ -1,144 +1,182 @@
-# Porsche Unleashed for Apple Silicon
+# 极品飞车 5：保时捷 Unleashed · Apple Silicon 原生移植（中文汉化版）
 
-A native macOS (arm64) port of *Need for Speed: Porsche Unleashed* (2000), made by **static recompilation**:
-the original x86 game code is translated to C and compiled for Apple Silicon. Nothing runs through an emulator
-or a Windows compatibility layer: the game code runs natively, with a small native runtime in place of Windows.
+本项目是《Need for Speed: Porsche Unleashed》（2000）在 **Apple Silicon Mac** 上的原生移植，基于上游
+[RazoBoyOne/nfs-pu-port](https://github.com/RazoBoyOne/nfs-pu-port) v1.1.1，采用 **x86 → C 静态重编译**：
+把原版游戏代码翻译成 C 后直接编译为 arm64，不经过模拟器或 Wine 等兼容层，仅用一层原生运行时替代 Windows API。
 
-> Unofficial, non-commercial, personal project. Not affiliated with or endorsed by Electronic Arts or Porsche.
-> This repository holds no game files: the port reads them from your own copy of the game.
-
-<p align="center">
-  <img src="docs/screenshots/race-autumn.webp" width="49%" alt="A race through an autumn forest, 8 cars, widescreen">
-  <img src="docs/screenshots/quick-race.webp" width="49%" alt="Quick race menu with a 911 Carrera 4">
-</p>
-
-## Getting the game running
-
-You need an Apple silicon Mac (M1 or newer) with macOS 13 or newer, your own copy of the game and Verok's
-community patch 1.06. The port carries no game files: **NFS Porsche Builder** makes the app from your copy, on your Mac.
-
-1. **Download the builder** (`NFS-Porsche-Builder-<version>.zip`) from [Releases](https://github.com/RazoBoyOne/nfs-pu-port/releases) and unzip it.
-2. **Open it.** It is not notarized by Apple, so macOS stops it the first time: open
-   **System Settings → Privacy & Security** and click **Open Anyway** next to "NFS Porsche Builder".
-3. **Choose your game:** the original CD (in a USB drive), an image of it (`.iso`, `.bin/.cue`, `.mdf/.mds`),
-   or a game folder installed on a PC. Any language.
-4. **Add the patch 1.06** if your copy doesn't have it yet:
-   [download it from PCGamingWiki](https://community.pcgamingwiki.com/files/file/2708-veroks-verokster-need-for-speed-v-porsche-unleashed-patch-v106/)
-   (`nfs5_pu_patch_1.06.zip`) and choose the zip. The builder installs it into a copy; your game is not changed.
-5. **Pick the language** (menus and texts; speech is English on every disc) and press **Build the game**.
-   A first build takes a few minutes. If Apple's Command Line Tools are missing, macOS offers to install them.
-
-`NFS Porsche.app` appears in `~/Applications` (or a folder you choose). Saves are kept in
-`~/Library/Application Support/NFS Porsche`, so building again (an update) keeps them. The builder checks GitHub
-for a newer version when it starts. More in [tools/builder/README.md](tools/builder/README.md).
-
-As far as we know, there's no official digital edition of the original PC game
-for sale. If you're looking for a copy, try a second-hand PC CD.
-
-And of course, please steer clear of these unofficial uploads on Internet Archive.
-
-- [Porsche Unleashed (EU, multilingual)](https://archive.org/details/need-for-speed-porsche-unleashed-eu-multi)
-- [Porsche 2000 v3.5 (PC, Multi6)](https://archive.org/details/need-for-speed-porsche-multi)
-
-## Highlights
-
-- **Runs natively on Apple Silicon.** 85–90 FPS with 7 opponents on an M5 Pro, about 2 W of CPU power for the game itself.
-- **Widescreen.** The game's wide mode is reshaped to your display, so there are no side bars, and the game draws its own HUD for that shape.
-- **Metal rendering.** The game's 3dfx Glide graphics are drawn with Apple's Metal.
-- **Sharp rendering.** The 3D is drawn at the window's full Retina resolution, whatever resolution the game itself runs at.
-- **Smooth frame pacing.** An even 60 FPS lock in races, while menus run at the display's refresh rate.
-- **Better sound.** Audio is mixed at the output device's own rate (48 kHz) with cubic interpolation.
-- **Gamepads.** Any controller macOS knows works through SDL3, including both sticks and the triggers.
-- **Performance overlay.** Shows chip, macOS, display, CPU/GPU load and temperatures, RAM, power draw, FPS and a frame-time graph.
-- **Standalone app.** A single `.app` with the game inside it, so it can run from any folder or a USB drive.
-
-## Screenshots
+> 非官方、非商业的个人项目，与 Electronic Arts / Porsche 无关联，也未获其认可。
+> **本仓库不包含任何游戏文件**，构建时读取你自己持有的正版游戏拷贝。请支持正版。
 
 <p align="center">
-  <img src="docs/screenshots/cockpit.webp" width="49%" alt="Cockpit view in the mountains">
-  <img src="docs/screenshots/race-hills.webp" width="49%" alt="A race on a wooded mountain road">
-  <img src="docs/screenshots/race-forest.webp" width="49%" alt="A race in a forest, the field ahead">
-  <img src="docs/screenshots/factory-driver.webp" width="49%" alt="Factory driver menu with the 911 GT1">
-  <img src="docs/screenshots/menu-hud.jpg" width="49%" alt="Quick race menu with the performance overlay">
-  <img src="docs/screenshots/builder.png" width="49%" alt="NFS Porsche Builder building the game">
+  <img src="docs/screenshots/race-autumn.webp" width="49%" alt="秋季森林赛道，8 车同屏宽屏画面">
+  <img src="docs/screenshots/quick-race.webp" width="49%" alt="快速比赛菜单与 911 Carrera 4">
 </p>
 
-## Displays and resolution
+## 本分支特色
 
-Widescreen mode adapts to the usable area of your display so the game can fill it in full screen.
+在保持上游 v1.1.1 渲染与显示逻辑不变的前提下，额外提供：
 
-- **16:9 display.** For a display set to 1920 × 1080, 2560 × 1440, or 3840 × 2160, choose **852 × 480** in the game's video settings. This is the widescreen entry, rounded to a width the game can use.
-- **MacBook with a notch.** The usable area below the notch is typically close to 16:10. The same widescreen entry can show **764 × 480** or **768 × 480**, depending on the display.
+- **完整的界面中文本地化**：主菜单、选项/设置选项卡、赛制与赛道选择、车辆说明等 1500+ 条词条，
+  全部由自研工具链（`tools/zh/`）生成；针对原版点阵字体与字符串读取器的限制做了无零字节 Unicode 转义、
+  FNTF 字形扩充与异常字码位重映射，保证选项卡选项值与下拉内容完整显示、不溢出。
+  > 按约定，**比赛画面 HUD、NPC 对手名字、暂停菜单、车身损坏/挡位等字样仍保留英文**，以免触发字形表限制导致回退。
+- **手柄力反馈 / 震动桥接**：`runtime/dinput.c` 将 DirectInput 5 力反馈接口桥接到 SDL3 的
+  `SDL_RumbleGamepad`，双马达驱动。实测起步倒数与烧胎、压路肩/土路、碰撞、翻车均有震动；
+  菜单中的 5 个力反馈滑条生效；退出程序（Cmd+Q 等）时自动清零马达，不会残留震动。
+  > 兼容说明：原版是带方向的转向阻力/弹簧力，双马达只能按 `rglDirection[0]` 近似为左右强弱；
+  > 无限时长效果按 SDL 上限截断为 60 秒，但游戏每帧刷新参数，实际不会中断。
+- **官方原版显示行为**：比赛画面支持宽屏（HUD 随所选分辨率布局），主菜单沿用原版 640×480 4:3 布局。
 
-The dimensions shown in the game's settings control the layout of the HUD and menus. The port draws the 3D scene at the window's available pixel resolution, including the extra pixels on Retina displays.
+## 运行环境与游戏文件要求
 
-## Controls
+| 项目 | 要求 |
+|---|---|
+| 硬件 / 系统 | **Apple Silicon（M1 及更新）**，**macOS 13 或更新** |
+| 编译工具 | Apple Command Line Tools（首次构建时系统会提示安装，无需 Homebrew） |
+| 游戏拷贝 | 自备正版：**原版 CD**、**光盘镜像**（`.iso` / `.bin+.cue` / `.mdf+.mds` / `.img` / `.dmg`）或 **PC 上已安装的游戏文件夹**（含 `GameData` 与 `FEData`），任意语言均可 |
+| 必需补丁 | [Verok 社区补丁 1.06](https://community.pcgamingwiki.com/files/file/2708-veroks-verokster-need-for-speed-v-porsche-unleashed-patch-v106/)（`nfs5_pu_patch_1.06.zip`）；若你的拷贝已打过则可跳过 |
 
-| Keys  | Action                                  |
-|-------|-----------------------------------------|
-| Cmd+J | Show / hide the performance overlay     |
-| Cmd+L | Toggle the 60 FPS lock                  |
-| Cmd+F | Toggle full screen                      |
+据我们所知，原版 PC 游戏目前没有官方数字版出售，可寻找二手正版 CD。
+请勿使用 Internet Archive 等站点上的非官方上传版本——它们既不是正版，也常缺少视频或音乐资源。
 
-Everything else is the game's own controls (keyboard, mouse, gamepad); key bindings are changed in the in-game Controls menu.
+### 游戏文件 SHA256 校验值
 
-## How it works
+打完 1.06 补丁、并采用本移植所需 `nfs5.ini` 设置（`ThrashDriver=nglide`、`CpuLimit=2000`，语言可任意）
+后，关键文件应与 `recomp/data/nfs5-1.06/SHA256SUMS` 一致：
+
+| 文件 | SHA256 |
+|---|---|
+| `nfs5.exe` | `c318af393d4c2b7071a820ca3d69e956bbd94769b6e5c2e3e49f498ecbc94906` |
+| `nfs5.dll` | `f24b5c82404f403645e5bc3e52d47e4dd6d19bd92613c243ac31bea285fce758` |
+| `Drivers/glide3x/voodoo2z.dll` | `1eefad7315ab3fc6546bfc8625dd9c9492764867898b73f6c6346c5f11d684a3` |
+| `patches.bin`（构建时由 `nfs5.dll` 写入 `nfs5.exe` 的补丁字节） | `2190a44f670dfca21fc6f6dae1203bff6b8de37f29fe7596641607a699f502ad` |
+
+自行校验：
+
+```sh
+shasum -a 256 nfs5.exe nfs5.dll Drivers/glide3x/voodoo2z.dll
+```
+
+构建脚本会自动比对前三项；若哈希不符，会要求提供 1.06 补丁，绝不会修改你的原始游戏文件（只在
+`build/builder/game` 的副本上操作）。
+
+## 快速开始（图形界面，推荐）
+
+1. 从上游 [Releases](https://github.com/RazoBoyOne/nfs-pu-port/releases) 下载 `NFS-Porsche-Builder-<版本>.zip` 并解压。
+2. 首次打开时 macOS 会拦截未公证的应用：前往 **系统设置 → 隐私与安全性**，点击「仍要打开」。
+3. 选择你的游戏：挂载的原版 CD、光盘镜像，或 PC 上安装好的游戏文件夹。
+4. 若尚未打 1.06 补丁，选择 `nfs5_pu_patch_1.06.zip`；构建器会把它装到副本上。
+5. 选择菜单语言（语音在所有版本光盘上均为英语），点击 **Build the game**。首次构建需数分钟。
+
+生成的 `NFS Porsche.app` 位于 `~/Applications`（或你指定的目录）。存档保存在
+`~/Library/Application Support/NFS Porsche`，重新构建更新版本不会丢失存档。
+详见 [tools/builder/README.md](tools/builder/README.md)。
+
+## 编译方法（命令行）
+
+### 1. 先编译官方英文版
+
+```sh
+tools/builder/build_app.sh \
+  --game "<CD、光盘镜像或游戏文件夹>" \
+  --patch <nfs5_pu_patch_1.06.zip> \
+  --out <输出目录> \
+  --language english
+```
+
+- `--game` 支持目录及 `.iso` / `.bin`+`.cue` / `.mdf`+`.mds` / `.img` / `.dmg`；2352 字节扇区的原始
+  CD 镜像会由 `tools/builder/rawcd.py` 自动转换。脚本会自动寻找含 `GameData` 与 `FEData` 的那一层目录。
+- `--patch` 仅在游戏尚未打 1.06 补丁时需要；`--out` 默认为 `~/Applications`；`--language` 可选
+  `english|german|french|italian|spanish|swedish`。
+- 除构建依赖（PyPI 的 `capstone`、`pefile`、缺失时的 `cmake`，以及经校验的 SDL3 3.4.22 源码）外，
+  不会下载任何其他内容。
+
+### 2. 生成本分支的中文 + 震动版
+
+先准备英文版成品 `output/NFS Porsche.app`（也可用环境变量 `NFS_ZH_SRC_APP` 指向其他路径），
+且需要 Python 3 的 `Pillow` 库（可用 `PY_ZH` 指定解释器）：
+
+```sh
+# 首次完整重编译（含中文字符串读取器补丁；需已打补丁的游戏文件）
+NFS_GAME="<打完 1.06 补丁的游戏目录>" FULL=1 ./tools/zh/build_zh.sh
+
+# 之后仅需更新汉化文本 / 字体 / 二进制时，快速重建（复用 build/gen_nfs5）
+NFS_ZH_SRC_APP="<英文版 NFS Porsche.app>" ./tools/zh/build_zh.sh
+```
+
+产物默认输出到 `output/NFS Porsche 中文版.app`（`NFS_ZH_DST_APP` 可改），
+主程序二进制取自 `build/nfspu`（`NFS_ZH_BIN` 可改）。脚本会自动替换主程序、
+扩充 `FEData/Art/*.ffn` 中文字形并重写 `FEData/Locale/festrings.loc`，视频、音乐与赛道数据原样保留。
+
+> 注意：若输出目录已存在同名 `.app`，请先移走旧目录，避免批量写入被系统拦截。
+
+可选：打包成便于分享的 DMG（最高压缩率 + 内置拖放到「应用程序」的快捷方式）：
+
+```sh
+STAGE=$(mktemp -d)
+cp -R "output/NFS Porsche 中文版.app" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "NFS Porsche 中文版" -srcfolder "$STAGE" \
+  -ov -format UDBZ -imagekey bzip2-level=9 "NFS Porsche 中文版.dmg"
+rm -rf "$STAGE"
+```
+
+### 3. 分步构建（开发者）
+
+```sh
+python3 -m venv tools/venv && tools/venv/bin/pip install capstone pefile   # 仅首次
+tools/deps/build_sdl3.sh             # 从源码构建 SDL3（校验和检查）
+recomp/build_nfs5.sh                 # 静态重编译游戏代码、补丁 DLL 与 Glide 驱动
+runtime/build.sh                     # 链接原生运行时 -> build/nfspu
+tools/app/make_app.sh --standalone   # 自包含 build/NFS Porsche.app
+tools/builder/make_builder_app.sh    # 图形化构建器 -> build/NFS Porsche Builder.app
+```
+
+渲染后端为 Metal；OpenGL 仅用于调试（`NFS_RENDERER=gl`）。
+
+## 分辨率与宽屏
+
+- **16:9 显示器**：在游戏「画面设置」里选 **852 × 480**（宽屏档位）。
+- **带刘海的 MacBook（约 16:10 可视区域）**：通常对应 **764 × 480** 或 **768 × 480**。
+- 上述分辨率控制比赛画面与 HUD 布局；3D 场景按窗口的 Retina 物理像素绘制。
+- **主菜单固定 4:3**（640×480，左右留黑边）：这是原版前端布局的固有限制，本分支未改动。
+- 按 **Cmd+F** 切换全屏。
+
+## 快捷键
+
+| 快捷键 | 功能 |
+|---|---|
+| Cmd+J | 显示 / 隐藏性能监视浮层 |
+| Cmd+L | 开关 60 FPS 锁帧 |
+| Cmd+F | 切换全屏 |
+
+其余按键、键鼠与手柄映射均在游戏内「控制」菜单中自定义。
+
+## 实现原理
 
 ```
 Porsche.exe / nfs5.exe  ──►  discover.py  ──►  lift.py / gen.py  ──►  C  ──►  clang (arm64)
-   (x86 code)                (functions)        (x86 → C)                          │
+   (x86 代码)                (函数识别)         (x86 → C 翻译)                     │
                                                                                    ▼
-                    runtime/: Windows APIs, DirectInput, DirectSound, Glide → Metal, SDL3
+                    runtime/：Win32 API、DirectInput、DirectSound、Glide → Metal、SDL3
 ```
 
-- **`recomp/`** is the static recompiler.
-  - It finds every function, then translates each x86 instruction to C.
-  - x87 floating point is emulated on doubles.
-  - 64-bit integer loads and stores through the FPU are kept exact.
-  - CPU flags are computed lazily.
-  - 3dfx Glide driver code and the community patch DLL (`nfs5.dll`) are recompiled the same way.
-- **`runtime/`** is the native environment that replaces Windows:
-  - windows and input through SDL3;
-  - the Win32 API subset the game uses;
-  - DirectInput and DirectSound;
-  - a Glide 3 implementation on Metal (batched draws, a specialized pipeline per render state; OpenGL kept for debugging).
-- **`recomp/tests/`** checks the translation against the Unicorn CPU emulator, both per instruction and per function on random inputs
-  (8132 of 8322 functions match; the rest differ or could not be compared, see `docs/FINDINGS.md`).
-- **`docs/`** holds the plan (`PLAN.md`) and the findings about the game's code (`FINDINGS.md`).
+- **`recomp/`**：静态重编译器。识别全部函数后逐条翻译 x86 指令；x87 浮点用 double 模拟，
+  通过 FPU 的 64 位整数读写保持精确，CPU 标志位惰性计算；补丁 DLL 与 Glide 驱动同样重编译。
+  `recomp/tests/` 用 Unicorn 对照验证（8322 个函数中 8132 个完全一致，详见 `docs/FINDINGS.md`）。
+- **`runtime/`**：替代 Windows 的原生环境。SDL3 负责窗口、输入与手柄震动；
+  Glide 3 由 Metal 实现，按渲染状态批处理与专用管线绘制；DirectSound 按输出设备采样率（48 kHz）混音。
+- **`tools/zh/`**：本分支的汉化工具链，包含词典、FNTF 点阵字形扩充、字符串读取器补丁与成品打包脚本。
 
-## Building from source (developers)
+## 状态与已知问题
 
-The builder runs `tools/builder/build_app.sh`, which works on its own too:
+- 菜单、比赛（快速比赛 / 淘汰赛 / Evolution）、驾驶舱视角、回放与存档均可运行；并非所有赛道和模式都已完整通关测试。
+- 上游已知：主菜单影片窗口与赛道地图图片处可能出现细光线。
+- 本分支按约定不汉化比赛场景文字（HUD / NPC 名 / 暂停菜单等），以换取界面汉化的稳定性。
+- 手柄震动为双马达近似，不等同于原版带方向性的力反馈效果。
 
-```sh
-tools/builder/build_app.sh --game "<CD, disc image or game folder>" [--patch nfs5_pu_patch_1.06.zip] [--language german]
-```
+## 致谢
 
-It needs only Apple's Command Line Tools: it sets up `tools/venv` (capstone, pefile, and CMake when missing, from
-PyPI), builds SDL3 3.4.22 from its release source for macOS 13+, copies the game to `build/builder/game`, installs
-the patch there and runs the steps below. The address tables for the patch's `nfs5.exe` are in
-`recomp/data/nfs5-1.06`, so neither `Porsche.exe` nor Ghidra is needed.
-
-The steps one by one, with a patched game in `NFS PU/Need For Speed - Porsche Unleashed/` (or `NFS_GAME=<folder>`):
-
-```sh
-python3 -m venv tools/venv && tools/venv/bin/pip install capstone pefile   # once
-tools/deps/build_sdl3.sh             # SDL3 from source (checksum checked)
-recomp/build_nfs5.sh                 # recompile the game code, the patch DLL and the Glide driver (output in build/)
-runtime/build.sh                     # link the runtime -> build/nfspu
-tools/app/make_app.sh --standalone   # self-contained build/NFS Porsche.app
-tools/builder/make_builder_app.sh    # the builder window -> build/NFS Porsche Builder.app
-```
-
-Rendering is Metal; the OpenGL backend is kept for debugging only (`NFS_RENDERER=gl`).
-
-## Status
-
-[Changelog](CHANGELOG.md)
-
-Menus, races with opponents (quick race, knockout, evolution), the cockpit view, replays and saves work; not every
-track and mode has been played through yet. Runs on macOS 13 and newer (Apple silicon only).
-Thin light lines can show through the main menu's movie window and the track map picture (to be fixed).
-One player reported a blank screen in a quick race before the first Evolution race; it has not been reproduced.
-
-Next: online multiplayer, then visuals (anti-aliasing, HD textures) and mods.
+- 上游移植：[RazoBoyOne/nfs-pu-port](https://github.com/RazoBoyOne/nfs-pu-port)（v1.1.1）
+- 游戏补丁 1.06：Verok / Verokster
+- 依赖库：SDL3、capstone、pefile
