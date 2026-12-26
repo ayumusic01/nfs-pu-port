@@ -121,6 +121,22 @@ hdiutil create -volname "NFS Porsche 中文版" -srcfolder "$STAGE" \
 rm -rf "$STAGE"
 ```
 
+#### 分发给别人时的签名与公证
+
+上述脚本产出的 app 是 ad-hoc 签名，完全自包含（不依赖构建机路径），但对方通过网络下载后，macOS Gatekeeper 首次打开会提示「来自身份不明的开发者」，需右键 → 打开一次。
+
+要让别人双击即可直接打开，需要**付费 Apple Developer Program** 的 `Developer ID Application` 证书和 App Store Connect API Key，用仓库自带的 `tools/zh/sign_and_notarize.sh` 一键完成签名、公证与票据装订（staple）：
+
+```sh
+SIGN_ID="Developer ID Application: 你的名字 (TEAMID)" \
+ASC_KEY_ID=XXXXXXXXXX \
+ASC_ISSUER_ID=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX \
+ASC_P8=/path/to/AuthKey_XXXXXXXXXX.p8 \
+./tools/zh/sign_and_notarize.sh "NFS Porsche 中文版.dmg" "NFS Porsche 中文版-已签名.dmg"
+```
+
+脚本会先挂载输入 DMG、解出 app 并用 Developer ID 重签（`--deep --options=runtime --timestamp`），再以 UDBZ + bzip2-9 重建 DMG、提交 Apple 公证服务并装订票据，最后用 `spctl` / `hdiutil verify` 验证。若 Hardened Runtime 导致游戏运行异常，可通过 `ENTITLEMENTS=...` 传入所需的 entitlements 文件后重跑。
+
 ### 3. 分步构建（开发者）
 
 ```sh
