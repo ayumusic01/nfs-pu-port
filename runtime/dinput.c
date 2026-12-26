@@ -6,14 +6,82 @@
 #define K(name) static uint32_t name(CPU *c, const uint32_t *a)
 #define DIERR_NOTACQUIRED 0x8007000cu
 #define DIERR_DEVICENOTREG 0x80040154u
+#define DIERR_INVALIDPARAM 0x80070057u
+#define DIERR_NOTFOUND 0x80070002u
 #define DI_BUFFEROVERFLOW 1u
 
+/* ---- DirectInput force feedback constants ---- */
+#define DIDC_FORCEFEEDBACK 0x00000100u
+#define DIEFF_OBJECTIDS 0x00000001u
+#define DIEFF_OBJECTOFFSETS 0x00000002u
+#define DIEFF_CARTESIAN 0x00000008u
+#define DIEFF_POLAR 0x00000010u
+#define DIEFF_SPHERICAL 0x00000020u
+#define DIEP_START 0x00000001u
+#define DIEP_NORESTART 0x00000002u
+#define DIEP_NODOWNLOAD 0x00000004u
+#define DIGFFS_POWERON 0x01u
+#define DIGFFS_POWEROFF 0x02u
+#define DIGFFS_ACTIVE 0x10u
+#define DIGFFS_EMPTY 0x20u
+#define DISFFC_RESET 0x01u
+#define DISFFC_STOPALL 0x08u
+#define DIEGES_PLAYING 0x01u
+#define DIEGES_EMULATED 0x02u
+#define DI_FFNOMINALMAX 10000
+
+/* [YELLOW] DIFEF_* type bits: guessed from standard dinput.h; only used to filter EnumEffects */
+#define DIFEF_CONSTANT 0x00000001u
+#define DIFEF_RAMP 0x00000002u
+#define DIFEF_PERIODIC 0x00000004u
+#define DIFEF_SPRING 0x00000008u
+#define DIFEF_DAMPER 0x00000010u
+#define DIFEF_INERTIA 0x00000020u
+#define DIFEF_FRICTION 0x00000040u
+#define DIFEF_CUSTOM 0x00000080u
+
 enum { DEV_KEYBOARD, DEV_MOUSE, DEV_JOY };
-typedef struct Dev { int kind, pad; bool acquired; uint32_t buffer_size, seen, data_size; int32_t lo[8], hi[8]; } Dev;
+typedef struct Eff {
+    bool used;
+    int dev_kind, pad;
+    uint32_t obj;
+    uint8_t guid[16];
+    uint32_t type, duration, sample_period, gain, trigger, repeat, caxes, cbparams, start_delay;
+    uint32_t axes_ofs, dir_ofs, env_ofs, params_ofs;   /* guest pointer copies */
+    int32_t dir0;
+    bool started, paused;
+    uint32_t started_ms;
+    int refs;
+} Eff;
+#define MAX_EFF 32
+static Eff effs[MAX_EFF];
+typedef struct Dev { int kind, pad; bool acquired; uint32_t buffer_size, seen, data_size; int32_t lo[8], hi[8]; int ff_paused; } Dev;
 
 void inlog(const char *api, int kind, uint32_t caller);
-static uint32_t vt_di, vt_dev;
+static uint32_t vt_di, vt_dev, vt_eff;
 #define JOY_GUID1 0x4e465030u
+
+/* standard DirectInput effect GUIDs (memory layout: LE d1/d2/d3, BE d4) */
+static const struct { uint8_t g[16]; const char *name; uint32_t type; int kind; } FXT[] = {
+    {{0x60,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Constant Force",  DIFEF_CONSTANT, 0},
+    {{0x61,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Ramp Force",       DIFEF_RAMP,     1},
+    {{0x62,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Square",           DIFEF_PERIODIC, 2},
+    {{0x63,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Sine",             DIFEF_PERIODIC, 2},
+    {{0x64,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Triangle",         DIFEF_PERIODIC, 2},
+    {{0x65,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Sawtooth Up",      DIFEF_PERIODIC, 2},
+    {{0x66,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Sawtooth Down",    DIFEF_PERIODIC, 2},
+    {{0x67,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Spring",           DIFEF_SPRING,   3},
+    {{0x68,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Damper",           DIFEF_DAMPER,   3},
+    {{0x69,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Inertia",          DIFEF_INERTIA,  3},
+    {{0x6a,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Friction",         DIFEF_FRICTION, 3},
+    {{0x6b,0x2b,0x1d,0x6f,0xcf,0xd5,0xcf,0x11,0xa5,0xd6,0x44,0x45,0x53,0x54,0x00,0x00}, "Custom Force",     DIFEF_CUSTOM,   4},
+};
+static int fx_find(const uint8_t *gb) {
+    for (int i = 0; i < (int)(sizeof FXT / sizeof FXT[0]); i++)
+        if (!memcmp(gb, FXT[i].g, 16)) return i;
+    /* [YELLOW] Unknown/custom effect GUID: fall back to constant force instead of failing CreateEffect */
+    return 0;
+}
 
 /* ---- IDirectInputA ---- */
 K(QI_di) { return E_NOINTERFACE; }
@@ -88,7 +156,9 @@ K(GetCapabilities) {
     uint32_t p = a[1];
     Dev *d = dev(a[0]);
     inlog("GetCapabilities", d->kind, rd32(c->r[ESP]));
-    wr32(p + 4, 0x00000001);   /* DIDC_ATTACHED */
+    /* [YELLOW] DIDC_FORCEFEEDBACK: advertised for every joystick; SDL_RumbleGamepad decides at runtime
+       whether the physical controller actually has rumble motors */
+    wr32(p + 4, 0x00000001 | (d->kind == DEV_JOY ? DIDC_FORCEFEEDBACK : 0));   /* DIDC_ATTACHED */
     wr32(p + 8, d->kind == DEV_KEYBOARD ? 0x0403 : d->kind == DEV_MOUSE ? 0x0202 : 0x00010404);   /* DirectInput 5 device types */
     wr32(p + 12, d->kind == DEV_KEYBOARD ? 0 : d->kind == DEV_MOUSE ? 3 : 6);
     wr32(p + 16, d->kind == DEV_KEYBOARD ? 128 : d->kind == DEV_MOUSE ? 4 : 14);
@@ -283,8 +353,240 @@ K(GetDeviceInfo) {
     return COM_OK;
 }
 K(Poll) { return COM_OK; }
-K(NoFF) { return 0x80004001u; }   /* force feedback: E_NOTIMPL */
 K(Initialize_dev) { return COM_OK; }
+
+/* ---- Force feedback bridge (DirectInput Effect -> SDL_RumbleGamepad) ---- */
+static uint64_t ff_now_ms(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000ull; }
+
+static uint16_t fx_clamp_mag(double v) {
+    if (v < 0) v = -v;
+    if (v > 1.0) v = 1.0;
+    return (uint16_t)(v * 65535.0 + 0.5);
+}
+
+static double fx_magnitude(Eff *e, int kind) {
+    double m = 0;
+    if (kind == 0 && e->cbparams >= 4 && e->params_ofs) {   /* DICONSTANTFORCE.lMagnitude */
+        int32_t v = (int32_t)rd32(e->params_ofs);
+        m = fabs((double)v) / DI_FFNOMINALMAX;
+    } else if (kind == 1 && e->cbparams >= 8 && e->params_ofs) { /* DIRAMPFORCE.lStart,lEnd */
+        double a = (double)(int32_t)rd32(e->params_ofs), b = (double)(int32_t)rd32(e->params_ofs + 4);
+        m = (fabs(a) + fabs(b)) / (2.0 * DI_FFNOMINALMAX);
+    } else if (kind == 2 && e->cbparams >= 8 && e->params_ofs) { /* DIPERIODIC.dwMagnitude,dwPeriod */
+        m = (double)rd32(e->params_ofs) / DI_FFNOMINALMAX;
+    } else if (kind == 3 && e->cbparams >= 16 && e->params_ofs) { /* DICONDITION coeffs */
+        double pos = (double)(int32_t)rd32(e->params_ofs + 8), neg = (double)(int32_t)rd32(e->params_ofs + 12);
+        m = (fabs(pos) + fabs(neg)) / (2.0 * DI_FFNOMINALMAX) * 0.6;
+    } else {
+        m = 0.6;   /* [YELLOW] Custom/unknown type-specific params: use a fixed medium intensity */
+    }
+    double gain = (e->gain <= DI_FFNOMINALMAX) ? (double)e->gain / DI_FFNOMINALMAX : 1.0;
+    return m * gain;
+}
+
+static void fx_rumble(Eff *e, uint32_t iterations) {
+    if (e->pad >= MAX_PADS || !pads[e->pad]) return;
+    int tpl = fx_find(e->guid);
+    double m = fx_magnitude(e, FXT[tpl].kind);
+    /* [YELLOW] Direction-to-motor mapping: real DInput force feedback is directional (steering resistance),
+       while SDL exposes only two rumble motors. Approximate with left/right bias from rglDirection[0]. */
+    double bias = (e->dir0 != 0) ? fabs((double)e->dir0) / DI_FFNOMINALMAX : 0.0;
+    if (bias > 1.0) bias = 1.0;
+    uint16_t lo = fx_clamp_mag(m * (0.65 + 0.35 * bias));
+    uint16_t hi = fx_clamp_mag(m * (0.65 + 0.35 * (1.0 - bias)));
+    /* [YELLOW] Duration: DInput uses microseconds (0 = infinite); SDL uses milliseconds and caps
+       at SDL_MAX_RUMBLE_DURATION_MS. Zero/unknown duration falls back to 250 ms; DIEFFECT dwDuration=0xFFFFFFFF
+       (infinite, as used by NFS5) is approximated with a 60 s cap and needs the game
+       to refresh/restart the effect for continuous rumble. */
+    uint32_t ms = e->duration ? e->duration / 1000 : 250;
+    if (iterations == 0) iterations = 1;
+    if (iterations > 20) iterations = 20;
+    uint64_t total = (uint64_t)ms * iterations;
+    if (total > 60000) total = 60000;   /* SDL_MAX_RUMBLE_DURATION_MS = 65535 */
+    if (!SDL_RumbleGamepad(pads[e->pad], lo, hi, (uint32_t)total))
+        LOG("[FF] SDL_RumbleGamepad failed for pad %d: %s", e->pad, SDL_GetError());
+    else
+        LOG("[FF] rumble pad=%d effect=%s mag=%.2f dir=%d lo=%u hi=%u ms=%llu",
+            e->pad, FXT[tpl].name, m, e->dir0, lo, hi, (unsigned long long)total);
+}
+static void fx_stop(Eff *e) {
+    e->started = false;
+    if (e->pad < MAX_PADS && pads[e->pad]) SDL_RumbleGamepad(pads[e->pad], 0, 0, 1);
+}
+static void fx_stop_all(int pad) {
+    for (int i = 0; i < MAX_EFF; i++)
+        if (effs[i].used && effs[i].pad == pad) fx_stop(&effs[i]);
+}
+/* Stop every gamepad's motors on process exit. Cmd+Q / ExitProcess / window close all end in
+   exit(); without this the last rumble command (up to 60 s) keeps vibrating after the app is gone. */
+static void ff_atexit_stop(void) {
+    for (int i = 0; i < MAX_PADS; i++) {
+        SDL_Gamepad *g = pads[i];
+        if (g) {
+            SDL_RumbleGamepad(g, 0, 0, 1);
+            LOG("[FF] atexit: stopped rumble on pad %d", i);
+        }
+    }
+    SDL_Delay(20);   /* let the HID output report reach the controller before the process dies */
+}
+static bool ff_cleanup_registered;
+
+static void fx_read_params(Eff *e, uint32_t p) {
+    uint32_t sz = rd32(p), flags = rd32(p + 4);
+    e->duration = rd32(p + 8); e->sample_period = rd32(p + 12); e->gain = rd32(p + 16);
+    e->trigger = rd32(p + 20); e->repeat = rd32(p + 24); e->caxes = rd32(p + 28);
+    e->axes_ofs = rd32(p + 32); e->dir_ofs = rd32(p + 36); e->env_ofs = rd32(p + 40);
+    e->cbparams = rd32(p + 44); e->params_ofs = rd32(p + 48); e->start_delay = rd32(p + 52);
+    e->dir0 = (e->dir_ofs && e->caxes) ? (int32_t)rd32(e->dir_ofs) : 0;
+    LOG("[FF] DIEFFECT size=%u flags=%#x dur=%u gain=%u axes=%u dir=%d cb=%u (of %zu)",
+        sz, flags, e->duration, e->gain, e->caxes, e->dir0, e->cbparams, sizeof(Eff));
+}
+
+/* ---- IDirectInputEffect (12 methods, stdcall) ---- */
+K(Fx_QI) {
+    /* [YELLOW] IID_IDirectInputEffect {E4E30E60-625B-11D2-AE93-00A0C910A786}; accept any IID on the
+       effect object so an unusual QueryInterface from the game cannot silently disable rumble */
+    LOG("[FF] Effect::QueryInterface %08x-%04x-%04x", rd32(a[1]), rd16(a[1] + 4), rd16(a[1] + 6));
+    wr32(a[2], a[0]);
+    return COM_OK;
+}
+K(Fx_AddRef) { LOG("[FF] Effect::AddRef"); return ++((Eff *)com_host(a[0]))->refs; }
+K(Fx_Release) { Eff *e = com_host(a[0]); LOG("[FF] Effect::Release refs=%d", e->refs); return --e->refs; }
+K(Fx_Initialize) { LOG("[FF] Effect::Initialize"); return COM_OK; }
+K(Fx_GetGuid) { Eff *e = com_host(a[0]); LOG("[FF] Effect::GetEffectGuid"); memcpy(MEM + a[1], e->guid, 16); return COM_OK; }
+K(Fx_GetParams) {
+    Eff *e = com_host(a[0]);
+    LOG("[FF] Effect::GetParameters flags=%#x", a[2]);
+    uint32_t p = a[1];
+    memset(MEM + p, 0, 56);
+    wr32(p, 56); wr32(p + 8, e->duration); wr32(p + 12, e->sample_period); wr32(p + 16, e->gain);
+    wr32(p + 20, e->trigger); wr32(p + 24, e->repeat); wr32(p + 28, e->caxes);
+    wr32(p + 44, e->cbparams); wr32(p + 52, e->start_delay);
+    return COM_OK;
+}
+K(Fx_SetParams) {
+    Eff *e = com_host(a[0]);
+    LOG("[FF] Effect::SetParameters flags=%#x", a[2]);
+    if (!a[1]) return DIERR_INVALIDPARAM;
+    fx_read_params(e, a[1]);
+    return COM_OK;
+}
+K(Fx_Start) {
+    Eff *e = com_host(a[0]);
+    LOG("[FF] Effect::Start iter=%u flags=%#x type=%s", a[1], a[2], FXT[fx_find(e->guid)].name);
+    if (e->paused) return COM_OK;
+    e->started = true; e->started_ms = ff_now_ms();
+    fx_rumble(e, a[1]);
+    return COM_OK;
+}
+K(Fx_Stop) { Eff *e = com_host(a[0]); LOG("[FF] Effect::Stop"); fx_stop(e); return COM_OK; }
+K(Fx_GetStatus) {
+    Eff *e = com_host(a[0]);
+    uint32_t st = 0;
+    if (e->started) st |= DIEGES_PLAYING;
+    st |= DIEGES_EMULATED;   /* [YELLOW] Report emulated so the game knows this is a simplified effect */
+    wr32(a[1], st);
+    return COM_OK;
+}
+K(Fx_Unload) { Eff *e = com_host(a[0]); LOG("[FF] Effect::Unload"); fx_stop(e); e->used = false; return COM_OK; }
+K(Fx_Download) {
+    Eff *e = com_host(a[0]);
+    LOG("[FF] Effect::Download type=%s", FXT[fx_find(e->guid)].name);
+    return COM_OK;
+}
+K(Fx_Escape) { LOG("[FF] Effect::Escape"); return DIERR_INVALIDPARAM; }
+
+static void fx_fill_info(uint32_t p, int idx) {
+    memset(MEM + p + 4, 0, 292);
+    wr32(p, 296);
+    memcpy(MEM + p + 4, FXT[idx].g, 16);
+    wr32(p + 20, FXT[idx].type);
+    wr32(p + 24, 0x0f);   /* [YELLOW] DIEP_* static/dynamic param capability bits: approximated */
+    wr32(p + 28, 0x0f);
+    wr32(p + 32, 0x01);   /* DIEFF_CARTESIAN coords */
+    snprintf((char *)MEM + p + 36, 260, "%s", FXT[idx].name);
+}
+
+K(FF_CreateEffect) {   /* (this, pguid, peff, ppEffect, outer) */
+    Dev *d = dev(a[0]);
+    inlog("CreateEffect", d->kind, rd32(c->r[ESP]));
+    if (d->kind != DEV_JOY || !a[1] || !a[2]) return DIERR_INVALIDPARAM;
+    int tpl = fx_find(MEM + a[1]);
+    int slot = -1;
+    for (int i = 0; i < MAX_EFF; i++) if (!effs[i].used) { slot = i; break; }
+    if (slot < 0) return E_FAIL_;
+    Eff *e = &effs[slot];
+    memset(e, 0, sizeof *e);
+    e->used = true; e->dev_kind = d->kind; e->pad = d->pad; e->refs = 1;
+    e->gain = DI_FFNOMINALMAX;
+    memcpy(e->guid, FXT[tpl].g, 16);
+    e->obj = com_new(vt_eff, e);
+    fx_read_params(e, a[2]);
+    LOG("[FF] CreateEffect from %#x type=%s obj=%#x pad=%d flags=%#x", rd32(c->r[ESP]), FXT[tpl].name, e->obj, d->pad, rd32(a[2] + 4));
+    wr32(a[3], e->obj);
+    /* [YELLOW] DIEP_START inside CreateEffect: the game may start effects directly without calling Start() */
+    if (rd32(a[2] + 4) & DIEP_START) fx_rumble(e, 1);
+    return COM_OK;
+}
+K(FF_EnumEffects) {   /* (this, cb, ref, dwEffType) */
+    Dev *d = dev(a[0]);
+    inlog("EnumEffects", d->kind, rd32(c->r[ESP]));
+    LOG("[FF] EnumEffects type=%#x", a[3]);
+    if (d->kind != DEV_JOY) return COM_OK;
+    uint32_t p = host_alloc(296);
+    for (int i = 0; i < (int)(sizeof FXT / sizeof FXT[0]); i++) {
+        if (a[3] && !(a[3] & FXT[i].type)) continue;
+        fx_fill_info(p, i);
+        uint32_t args[2] = {p, a[2]};
+        if (!call_guest(c, a[1], 2, args)) break;   /* DIENUM_STOP */
+    }
+    return COM_OK;
+}
+K(FF_GetEffectInfo) {   /* (this, pInfo, pguid) */
+    Dev *d = dev(a[0]);
+    if (d->kind != DEV_JOY || !a[1] || !a[2]) return DIERR_INVALIDPARAM;
+    int tpl = fx_find(MEM + a[2]);
+    fx_fill_info(a[1], tpl);
+    return COM_OK;
+}
+K(FF_GetForceFeedbackState) {   /* (this, pdwOut) */
+    Dev *d = dev(a[0]);
+    inlog("GetForceFeedbackState", d->kind, rd32(c->r[ESP]));
+    int active = 0;
+    for (int i = 0; i < MAX_EFF; i++) if (effs[i].used && effs[i].pad == d->pad && effs[i].started) active++;
+    /* [YELLOW] Report POWERON + ACTIVE/EMPTY; the game may also expect DIGFFS_POWEROFF bits */
+    wr32(a[1], DIGFFS_POWERON | (active ? DIGFFS_ACTIVE : DIGFFS_EMPTY));
+    return COM_OK;
+}
+K(FF_SendForceFeedbackCommand) {   /* (this, dwFlags) */
+    Dev *d = dev(a[0]);
+    LOG("[FF] SendForceFeedbackCommand pad=%d flags=%#x", d->pad, a[1]);
+    if (a[1] & (DISFFC_RESET | DISFFC_STOPALL)) fx_stop_all(d->pad);
+    if (a[1] & 0x10u) for (int i = 0; i < MAX_EFF; i++) if (effs[i].used && effs[i].pad == d->pad) { effs[i].paused = true; fx_stop(&effs[i]); }
+    if (a[1] & 0x20u) for (int i = 0; i < MAX_EFF; i++) if (effs[i].used && effs[i].pad == d->pad) effs[i].paused = false;
+    return COM_OK;
+}
+K(FF_EnumCreatedEffectObjects) {   /* (this, cb, ref, flags) */
+    Dev *d = dev(a[0]);
+    LOG("[FF] EnumCreatedEffectObjects flags=%#x", a[3]);
+    for (int i = 0; i < MAX_EFF; i++) {
+        if (!effs[i].used || effs[i].pad != d->pad) continue;
+        uint32_t args[2] = {effs[i].obj, a[2]};
+        if (!call_guest(c, a[1], 2, args)) break;
+    }
+    return COM_OK;
+}
+K(FF_Escape) { return DIERR_INVALIDPARAM; }
+K(FF_SendDeviceData) { return COM_OK; }
+
+/* DirectInput 5 IDirectInputEffect vtable: 13 methods, exact order from dinput.h */
+static const ComM FXM[] = {
+    {"QueryInterface", Fx_QI, 3}, {"AddRef", Fx_AddRef, 1}, {"Release", Fx_Release, 1},
+    {"Initialize", Fx_Initialize, 4}, {"GetEffectGuid", Fx_GetGuid, 2},
+    {"GetParameters", Fx_GetParams, 3}, {"SetParameters", Fx_SetParams, 3},
+    {"Start", Fx_Start, 3}, {"Stop", Fx_Stop, 1}, {"GetEffectStatus", Fx_GetStatus, 2},
+    {"Download", Fx_Download, 1}, {"Unload", Fx_Unload, 1}, {"Escape", Fx_Escape, 2},
+};
 
 static const ComM DI[] = {
     {"QueryInterface", QI_di, 3}, {"AddRef", AddRef, 1}, {"Release", Release, 1}, {"CreateDevice", CreateDevice, 4},
@@ -298,13 +600,20 @@ static const ComM DEVM[] = {
     {"GetDeviceState", GetDeviceState, 3}, {"GetDeviceData", GetDeviceData, 5}, {"SetDataFormat", SetDataFormat, 2},
     {"SetEventNotification", SetEventNotification, 2}, {"SetCooperativeLevel", SetCooperativeLevel, 3},
     {"GetObjectInfo", GetObjectInfo, 4}, {"GetDeviceInfo", GetDeviceInfo, 2}, {"RunControlPanel", NULL, 3},
-    {"Initialize", Initialize_dev, 4}, {"CreateEffect", NoFF, 5}, {"EnumEffects", NULL, 4},
-    {"GetEffectInfo", NULL, 3}, {"GetForceFeedbackState", NULL, 2}, {"SendForceFeedbackCommand", NULL, 2},
-    {"EnumCreatedEffectObjects", NULL, 4}, {"Escape", NULL, 2}, {"Poll", Poll, 1}, {"SendDeviceData", NULL, 5},
+    {"Initialize", Initialize_dev, 4}, {"CreateEffect", FF_CreateEffect, 5}, {"EnumEffects", FF_EnumEffects, 4},
+    {"GetEffectInfo", FF_GetEffectInfo, 3}, {"GetForceFeedbackState", FF_GetForceFeedbackState, 2},
+    {"SendForceFeedbackCommand", FF_SendForceFeedbackCommand, 2},
+    {"EnumCreatedEffectObjects", FF_EnumCreatedEffectObjects, 4}, {"Escape", FF_Escape, 2},
+    {"Poll", Poll, 1}, {"SendDeviceData", FF_SendDeviceData, 5},
 };
 
 K(DirectInputCreateA) {   /* (hinst, version, lplpDI, outer) */
-    if (!vt_di) { vt_di = com_vtbl("IDirectInputA", DI, 8); vt_dev = com_vtbl("IDirectInputDevice2A", DEVM, 27); }
+    if (!vt_di) {
+        vt_di = com_vtbl("IDirectInputA", DI, 8);
+        vt_dev = com_vtbl("IDirectInputDevice2A", DEVM, 27);
+        vt_eff = com_vtbl("IDirectInputEffect", FXM, 13);
+        if (!ff_cleanup_registered) { atexit(ff_atexit_stop); ff_cleanup_registered = true; }
+    }
     TRACE("DirectInputCreateA version %#x", a[1]);
     wr32(a[2], com_new(vt_di, NULL));
     return COM_OK;

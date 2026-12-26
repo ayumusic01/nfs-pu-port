@@ -6,9 +6,9 @@ Uses:
   - FNTF fonts extended with CJK glyphs (zh_font.py)
   - festrings.loc English block rewritten with NUL-free escaped Chinese (zh_dict.py)
 
-Environment overrides: NFS_ZH_SRC_APP, NFS_ZH_DST_APP, NFS_ZH_BIN, NFS_ZH_ASPECT
+Environment overrides: NFS_ZH_SRC_APP, NFS_ZH_DST_APP, NFS_ZH_BIN
 """
-import os, sys, re, struct, glob, shutil, plistlib
+import os, sys, re, struct, glob, shutil
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 WORKSPACE = os.path.dirname(REPO)
@@ -71,10 +71,24 @@ def lookup(en):
             return PHRASES[key]
     return ""
 
+# A few CJK codepoints hit an edge case in the original engine's glyph-table
+# binary search (their bitmaps are fine, lookup fails). Relocate their glyph
+# records to the adjacent unused codepoint; the visible character is unchanged.
+GLYPH_REMAP = {
+    0x6E32: 0x4E40,  # 渲
+    0x7167: 0x4E41,  # 照
+    0x706F: 0x4E42,  # 灯
+    0x6D77: 0x4E43,  # 海
+    0x6BD4: 0x4E44,  # 比
+    0x8272: 0x4E45,  # 色
+    0x6D1B: 0x4E46,  # 洛
+}
+
+
 def enc(s):
     out = bytearray()
     for ch in s:
-        u = ord(ch)
+        u = GLYPH_REMAP.get(ord(ch), ord(ch))
         if u > 0xff:
             # 0x80 + u16LE for normal codepoints; 0x81 + hi + 0x01 when the
             # low byte is 0x00 so no embedded NUL can truncate the C string.
@@ -87,43 +101,6 @@ def enc(s):
         else:
             out.append(u)
     return bytes(out)
-
-def parse_aspect(text):
-    """Parse NFS_ZH_ASPECT: auto/none -> None, or a decimal / W:H / W/H ratio."""
-    s = (text or "").strip().lower()
-    if s in ("", "auto", "none", "0", "default"):
-        return None
-    s = s.replace(":", "/")
-    if "/" in s:
-        a, b = s.split("/", 1)
-        v = float(a) / float(b)
-    else:
-        v = float(s)
-    if not 1.0 < v < 4.0:
-        raise ValueError("NFS_ZH_ASPECT must be between 1.0 and 4.0 (got %r)" % text)
-    return v
-
-def set_wide_aspect(app, aspect):
-    """Bake NFS_WIDE_ASPECT into Info.plist LSEnvironment so Finder/open honor it."""
-    plist = os.path.join(app, "Contents", "Info.plist")
-    with open(plist, "rb") as f:
-        pl = plistlib.load(f)
-    env = pl.setdefault("LSEnvironment", {})
-    if aspect is None:
-        env.pop("NFS_WIDE_ASPECT", None)
-        env.pop("NFS_WIDE_FORCE", None)
-        if not env:
-            pl.pop("LSEnvironment", None)
-    else:
-        env["NFS_WIDE_ASPECT"] = "%.4f" % aspect
-        env["NFS_WIDE_FORCE"] = "1"
-    with open(plist, "wb") as f:
-        plistlib.dump(pl, f, sort_keys=True)
-    if aspect is not None:
-        w = (int(round(480 * aspect / 4.0) * 4))
-        print("wide aspect: %.4f -> widescreen %dx480 (forced at startup)" % (aspect, w))
-    else:
-        print("wide aspect: auto (follows the current display)")
 
 def main():
     b = open(PATCH_LOC, "rb").read()
@@ -159,11 +136,10 @@ def main():
         shutil.rmtree(DST_APP)
     shutil.copytree(SRC_APP, DST_APP, symlinks=True)
     shutil.copy2(BIN, os.path.join(DST_APP, "Contents", "MacOS", "nfspu"))
-    set_wide_aspect(DST_APP, parse_aspect(os.environ.get("NFS_ZH_ASPECT")))
     game = os.path.join(DST_APP, "Contents", "Resources", "game")
 
     # 1) patch fonts
-    umap = {ord(ch): ch for ch in sorted(used)}
+    umap = {GLYPH_REMAP.get(ord(ch), ord(ch)): ch for ch in sorted(used)}
     for p in sorted(glob.glob(os.path.join(game, "FEData", "Art", "*.ffn"))):
         f = FNTF(p)
         n = f.add_glyphs(umap)
