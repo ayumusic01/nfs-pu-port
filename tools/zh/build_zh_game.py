@@ -8,7 +8,7 @@ Uses:
 
 Environment overrides: NFS_ZH_SRC_APP, NFS_ZH_DST_APP, NFS_ZH_BIN
 """
-import os, sys, re, struct, glob, shutil
+import os, sys, re, struct, glob, shutil, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 WORKSPACE = os.path.dirname(REPO)
@@ -102,6 +102,29 @@ def enc(s):
             out.append(u)
     return bytes(out)
 
+def make_self_contained(app):
+    """Strip build-machine absolute rpaths so the app runs from anywhere."""
+    binp = os.path.join(app, "Contents", "MacOS", "nfspu")
+    fw = os.path.join(app, "Contents", "Frameworks", "libSDL3.0.dylib")
+    if not os.path.exists(fw):
+        raise RuntimeError("missing bundled SDL3: " + fw)
+    subprocess.run(["install_name_tool", "-id", "@rpath/libSDL3.0.dylib", fw], check=True)
+    lines = subprocess.check_output(["otool", "-l", binp], text=True).splitlines()
+    rpaths = []
+    for i, line in enumerate(lines):
+        if line.strip() == "cmd LC_RPATH" and i + 2 < len(lines):
+            m = re.match(r"\s*path\s+(.*?)\s*\(offset", lines[i + 2])
+            if m:
+                rpaths.append(m.group(1))
+    want = "@executable_path/../Frameworks"
+    if want not in rpaths:
+        subprocess.run(["install_name_tool", "-add_rpath", want, binp], check=True)
+    for rp in rpaths:
+        if rp != want:
+            subprocess.run(["install_name_tool", "-delete_rpath", rp, binp], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", binp], check=True)
+    print("rpath:", want, "(self-contained)")
+
 def main():
     b = open(PATCH_LOC, "rb").read()
     off = struct.unpack_from("<7I", b, 16)[0]
@@ -135,7 +158,9 @@ def main():
     if os.path.exists(DST_APP):
         shutil.rmtree(DST_APP)
     shutil.copytree(SRC_APP, DST_APP, symlinks=True)
-    shutil.copy2(BIN, os.path.join(DST_APP, "Contents", "MacOS", "nfspu"))
+    dst_bin = os.path.join(DST_APP, "Contents", "MacOS", "nfspu")
+    shutil.copy2(BIN, dst_bin)
+    make_self_contained(DST_APP)
     game = os.path.join(DST_APP, "Contents", "Resources", "game")
 
     # 1) patch fonts
