@@ -8,6 +8,8 @@
 #   JOBS=<n>           compile at most n files at a time (default 12)
 #   NFS_FROM_PORSCHE=1 make nfs5.exe's address tables from Porsche.exe and Ghidra's function list
 #                      (ghidra/functions.tsv) instead of taking them from recomp/data/nfs5-1.06
+#   NFS_ZH=1           apply tools/zh/patch_gen.py to the generated string readers
+#                      (used by tools/zh/build_zh.sh for the Chinese localization)
 # Progress for tools/builder: "PHASE <name>" when a part starts, "SUB <done> <total>" within it.
 set -e
 cd "$(dirname "$0")/.."
@@ -82,6 +84,9 @@ export NFS_RELOCS=build/nfs5_relocs.json NFS_PATCH_OVERLAY=build/patches/nfs5.bi
 $PY recomp/discover.py "$GAME/nfs5.exe" build/nfs5_relocs_functions.tsv build/nfs5_discovered.json | grep -E "must be|functions:"
 rm -rf build/gen_nfs5; $PY recomp/gen.py "$GAME/nfs5.exe" build/nfs5_discovered.json build/gen_nfs5 main | grep -E "cycles"
 $PY recomp/embed_patches.py build/patches/nfs5.bin build/gen_nfs5/patch_check.c
+# Optional Chinese localization: patch the generated string readers before compiling
+# (also picked up by the TSO copy step below). Default build stays untouched.
+[ "${NFS_ZH:-0}" != 1 ] || $PY tools/zh/patch_gen.py build/gen_nfs5/funcs_060.c
 echo "PHASE nfs5cc"
 compile_dir build/gen_nfs5 build/obj_nfs5
 echo "PHASE tso"
