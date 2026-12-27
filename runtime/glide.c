@@ -341,43 +341,53 @@ static double screen_visible_aspect(void) {
 /* The Glide driver's mode table (driver_base+0x140e0, 40 bytes per entry) is what the
    game's "Screen Size" menu lists: rec+16/+20 are the width/height shown in the menu,
    and driver_base+0x14410+4*(i+1) is the Glide resolution enum stored in the profile
-   when the player picks that entry. Four menu entries are replaced with built-in
-   high-resolution widescreen choices, selectable directly in Options -> Graphics with
-   no command line: 1920x1200, 1920x1080, 2560x1440, 2560x1600 (default).
+   when the player picks that entry. Six menu entries are replaced with built-in
+   widescreen choices, selectable directly in Options -> Graphics with no command line:
+   1920x1200, 1280x720, 1280x800, 1920x1080, 2560x1440, 2560x1600 (default).
    NFS_WIDE_ASPECT and NFS_WIDE_RES still override the default entry for custom displays. */
 void glide_set_wide_mode(uint32_t driver_base) {
     static const struct { int mode, res, ow, oh; } WM[] = {
-        {5,  3,   512, 384}, {8,  6,   640, 400}, {9,  9,   960, 720}, {10, 0xa, 856, 480}
+        {5,  3,   512, 384}, {6,  4,   640, 200}, {7,  5,   640, 350},
+        {8,  6,   640, 400}, {9,  9,   960, 720}, {10, 0xa, 856, 480}
     };
-    int w[4] = {1920, 1920, 2560, 2560}, h[4] = {1200, 1080, 1440, 1600};
+    int w[6] = {1920, 1280, 1280, 1920, 2560, 2560};
+    int h[6] = {1200,  720,  800, 1080, 1440, 1600};
 
     double aspect = 1.6;
     const char *e = getenv("NFS_WIDE_ASPECT");
     if (e && *e && !strcmp(e, "display")) aspect = screen_visible_aspect();
     else if (e && atof(e) > 1) aspect = atof(e);
-    if (aspect != 1.6) { w[3] = (int)(1600 * aspect / 4 + 0.5) * 4; h[3] = 1600; }
+    if (aspect != 1.6) { w[5] = (int)(1600 * aspect / 4 + 0.5) * 4; h[5] = 1600; }
     const char *res = getenv("NFS_WIDE_RES");
     if (res && *res) {
         int rw, rh;
         if (sscanf(res, "%dx%d", &rw, &rh) == 2 &&
             rw >= 640 && rh >= 480 && rw <= 8192 && rh <= 8192) {
-            w[3] = (rw + 3) & ~3; h[3] = (rh + 3) & ~3;
+            w[5] = (rw + 3) & ~3; h[5] = (rh + 3) & ~3;
         } else LOG("NFS_WIDE_RES ignored (expected WxH, e.g. 1920x1080)");
     }
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 6; i++) {
         uint32_t rec = driver_base + 0x140e0 + 40 * WM[i].mode;
         uint32_t map = driver_base + 0x14410 + 4 * (WM[i].mode + 1);
         if (rd32(rec + 16) != WM[i].ow || rd32(rec + 20) != WM[i].oh || rd32(map) != WM[i].res) {
             LOG("Glide driver mode table not as expected: wide modes left alone"); return;
         }
     }
-    for (int i = 0; i < 4; i++) {
+    /* modes 6 and 7 were non-menu (flags=0) Voodoo-only 640x200/640x350 entries;
+       copy a menu-visible mode's metadata so the game lists all six choices */
+    uint32_t tpl = driver_base + 0x140e0 + 40 * 5;
+    for (int i = 1; i <= 2; i++) {
+        uint32_t rec = driver_base + 0x140e0 + 40 * WM[i].mode;
+        for (int j = 0; j < 10; j++)
+            if (j != 4 && j != 5) wr32(rec + 4 * j, rd32(tpl + 4 * j));
+    }
+    for (int i = 0; i < 6; i++) {
         uint32_t rec = driver_base + 0x140e0 + 40 * WM[i].mode;
         wr32(rec + 16, w[i]); wr32(rec + 20, h[i]);
         RES[WM[i].res][0] = w[i]; RES[WM[i].res][1] = h[i];
     }
-    LOG("menu wide modes: %dx%d, %dx%d, %dx%d, %dx%d (default)",
-        w[0], h[0], w[1], h[1], w[2], h[2], w[3], h[3]);
+    LOG("menu wide modes: %dx%d, %dx%d, %dx%d, %dx%d, %dx%d, %dx%d (default)",
+        w[0], h[0], w[1], h[1], w[2], h[2], w[3], h[3], w[4], h[4], w[5], h[5]);
 }
 K(grSstWinOpen) { flush_batch();   /* (hwnd, resolution, refresh, colorFormat, origin, nColBuffers, nAuxBuffers) */
     int r = (int)a[1];
