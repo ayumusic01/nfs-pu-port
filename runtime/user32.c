@@ -127,7 +127,13 @@ void host_video_init(void) {
 
 extern volatile int hud_on;
 extern volatile int lock60;
+extern int mt_enhance_mode;
 static void key_event(SDL_KeyboardEvent *e, bool down) {
+    if (down && (e->mod & SDL_KMOD_GUI) && e->scancode == SDL_SCANCODE_E) {   /* Cmd+E: quality FX (FX / stock / HD) */
+        if (mt_enhance_mode < 0) mt_enhance_mode = 2;
+        mt_enhance_mode = (mt_enhance_mode + 1) % 3;
+        return;
+    }
     if (down && (e->mod & SDL_KMOD_GUI) && e->scancode == SDL_SCANCODE_J) { hud_on = hud_on <= 0; return; }   /* Cmd+J: HUD */
     if (down && (e->mod & SDL_KMOD_GUI) && e->scancode == SDL_SCANCODE_L) { lock60 = lock60 <= 0; return; }   /* Cmd+L: even 60 FPS */
     if (down && (e->mod & SDL_KMOD_GUI) && e->scancode == SDL_SCANCODE_F && nwins && wins[0].sdl) {     /* Cmd+F: full screen */

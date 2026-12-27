@@ -25,5 +25,5 @@ if [ "${EXTRACT:-0}" = 1 ]; then
 else
   GAME_OBJS="build/obj_nfs5/*.o"; OUT=build/nfspu
 fi
-clang -o $OUT build/rt/*.o $GAME_OBJS build/obj_glide/*.o build/obj_nfs5dll/*.o -framework OpenGL -framework Metal -framework QuartzCore -framework Foundation -framework IOKit -framework CoreFoundation -framework CoreText -framework CoreGraphics -lobjc -L"$SDL_PREFIX/lib" -lSDL3 -Wl,-rpath,"$SDL_PREFIX/lib"
+clang -o $OUT build/rt/*.o $GAME_OBJS build/obj_glide/*.o build/obj_nfs5dll/*.o -framework OpenGL -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework IOKit -framework CoreFoundation -framework CoreText -framework CoreGraphics -lobjc -L"$SDL_PREFIX/lib" -lSDL3 -Wl,-rpath,"$SDL_PREFIX/lib"
 echo "built $OUT"

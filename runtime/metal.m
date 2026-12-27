@@ -6,6 +6,7 @@
 #include "rbackend.h"
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <MetalFX/MetalFX.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_metal.h>
@@ -159,11 +160,82 @@ static NSString *const MSL = @
 /* the present with the brightness setting (glide_gamma) */
 "fragment float4 fs_tex_gamma(QOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant float4 &inv [[buffer(0)]]) {\n"
 "  return float4(pow(saturate(t.sample(s, in.uv).rgb), inv.rgb), 1.0);\n"
+"}\n"
+/* ---- quality enhancement: SSAO, bloom, ACES composite, MetalFX finish ---- */
+"struct PPU { float4 gamma; float2 inv_res; float2 out_size; float seed; float strength; float2 pad; };\n"
+"fragment float4 fs_ssao(QOut in [[stage_in]], depth2d<float> d [[texture(0)]], sampler s [[sampler(0)]], constant PPU &u [[buffer(0)]]) {\n"
+"  float dc = d.sample(s, in.uv);\n"
+"  if (dc > 0.995) return float4(1.0);\n"
+"  float2 px = u.inv_res * 0.75;\n"
+"  float occ = 0.0;\n"
+"  for (int k = 0; k < 8; k++) {\n"
+"    float a = float(k) * 0.78539816;\n"
+"    float2 dir = float2(cos(a), sin(a));\n"
+"    for (int j = 1; j <= 3; j++) {\n"
+"      float dn = d.sample(s, clamp(in.uv + dir * px * float(j), float2(0.0), float2(1.0)));\n"
+"      if (dn < 0.995) occ += smoothstep(0.001, 0.02 + dc * 0.04, dc - dn) * (1.0 - float(j - 1) * 0.25);\n"
+"    }\n"
+"  }\n"
+"  float ao = 1.0 - clamp(occ / 24.0 * u.strength, 0.0, 0.6);\n"
+"  return float4(ao, ao, ao, 1.0);\n"
+"}\n"
+"fragment float4 fs_bloom_pre(QOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant PPU &u [[buffer(0)]]) {\n"
+"  float3 c = pow(max(t.sample(s, in.uv).rgb, 0.0), u.gamma.rgb);\n"
+"  c = pow(c, float3(2.2));\n"
+"  float br = max(c.r, max(c.g, c.b));\n"
+"  float th = u.strength, knee = 0.22;\n"
+"  float soft = clamp(br - th + knee, 0.0, 2.0 * knee); soft = soft * soft / (4.0 * knee);\n"
+"  float k = max(soft, br - th) / max(br, 1e-4);\n"
+"  return float4(c * k, 1.0);\n"
+"}\n"
+"fragment float4 fs_blur(QOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant PPU &u [[buffer(0)]]) {\n"
+"  float2 dir = u.strength > 0.5 ? float2(u.inv_res.x, 0.0) : float2(0.0, u.inv_res.y);\n"
+"  float w[5] = {0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216};\n"
+"  float3 c = t.sample(s, in.uv).rgb * w[0];\n"
+"  for (int i = 1; i < 5; i++) {\n"
+"    c += t.sample(s, clamp(in.uv + dir * float(i) * 1.4, float2(0.0), float2(1.0))).rgb * w[i];\n"
+"    c += t.sample(s, clamp(in.uv - dir * float(i) * 1.4, float2(0.0), float2(1.0))).rgb * w[i];\n"
+"  }\n"
+"  return float4(c, 1.0);\n"
+"}\n"
+"static float3 aces(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }\n"
+"fragment float4 fs_composite(QOut in [[stage_in]], texture2d<float> col [[texture(0)]], sampler s0 [[sampler(0)]],\n"
+"    texture2d<float> ao [[texture(1)]], sampler s1 [[sampler(1)]],\n"
+"    texture2d<float> b1 [[texture(2)]], texture2d<float> b2 [[texture(3)]], constant PPU &u [[buffer(0)]]) {\n"
+"  float3 base = pow(max(col.sample(s0, in.uv).rgb, 0.0), u.gamma.rgb);\n"
+"  float3 c = pow(base, float3(2.2));\n"
+"  float2 d = u.inv_res;\n"
+"  float a = (ao.sample(s1, in.uv).r * 4.0 + ao.sample(s1, in.uv + float2(d.x, 0.0)).r + ao.sample(s1, in.uv - float2(d.x, 0.0)).r\n"
+"           + ao.sample(s1, in.uv + float2(0.0, d.y)).r + ao.sample(s1, in.uv - float2(0.0, d.y)).r) / 8.0;\n"
+"  c *= mix(1.0, a, 0.75);\n"
+"  c += b1.sample(s0, in.uv).rgb * 0.12 + b2.sample(s0, in.uv).rgb * 0.18;\n"
+"  c = aces(c * 0.98);\n"
+"  c = pow(c, float3(1.0 / 2.2));\n"
+"  c *= float3(1.02, 1.0, 0.97);\n"
+"  float lum = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+"  c = saturate(mix(float3(lum), c, 1.02));\n"
+"  return float4(c, 1.0);\n"
+"}\n"
+"fragment float4 fs_finish(QOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant PPU &u [[buffer(0)]]) {\n"
+"  float2 ts = u.inv_res;\n"
+"  float3 c = t.sample(s, in.uv).rgb;\n"
+"  float3 n = t.sample(s, clamp(in.uv + float2(0.0, -ts.y), float2(0.0), float2(1.0))).rgb;\n"
+"  float3 e = t.sample(s, clamp(in.uv + float2(ts.x, 0.0), float2(0.0), float2(1.0))).rgb;\n"
+"  float3 so = t.sample(s, clamp(in.uv + float2(0.0, ts.y), float2(0.0), float2(1.0))).rgb;\n"
+"  float3 w = t.sample(s, clamp(in.uv + float2(-ts.x, 0.0), float2(0.0), float2(1.0))).rgb;\n"
+"  float mx = max(max(n.r, e.r), max(so.r, w.r));\n"
+"  float amp = clamp(0.35 / max(mx, 0.15) + 0.2, 0.18, 0.55);\n"
+"  float3 sharp = saturate(c + (c * 4.0 - (n + e + so + w)) * amp * 0.38);\n"
+"  float2 q = (in.uv - 0.5) * 2.0;\n"
+"  sharp *= 1.0 - 0.08 * dot(q, q);\n"
+"  float g = fract(sin(dot(floor(in.uv * u.out_size) + u.seed, float2(12.9898, 78.233))) * 43758.5453);\n"
+"  return float4(saturate(sharp + (g - 0.5) * 0.005), 1.0);\n"
 "}\n";
 
 typedef struct FU { float fog_color[4], chroma[4], scale0[2], scale1[2], alpha_ref, bias, pad0, pad1; } FU;
 typedef struct QV { float pos[2], uv[2]; } QV;
 typedef struct CU { float color[4], depth, pad[3]; } CU;
+typedef struct PPU { float gamma[4], inv_res[2], out_size[2], seed, strength, pad[2]; } PPU;
 
 /* ---------------- device, target, frames ---------------- */
 static id<MTLDevice> dev;
@@ -172,6 +244,18 @@ static CAMetalLayer *layer;
 static id<MTLLibrary> lib;
 static id<MTLFunction> f_vs, f_vs_quad, f_clear, f_tex, f_tex_keyed;
 static id<MTLTexture> tgt_color, tgt_depth, fog_tex;
+static id<MTLTexture> msaa_color, msaa_depth, ao_tex, bloom_a, bloom_b, bloom_q1, bloom_q2, pp_tex, sr_tex;
+static id<MTLFXSpatialScaler> fx_scaler;
+static int fx_in_w, fx_in_h, fx_out_w, fx_out_h;
+static id<MTLRenderPipelineState> ps_ssao, ps_bloom_pre, ps_blur, ps_composite, ps_finish;
+static id<MTLRenderPipelineState> clear_pipes[4][2];   /* [color mask][depth] */
+typedef struct Pipe { int key[RB_NKEY]; uint32_t blend[4]; int mask; id<MTLRenderPipelineState> ps; } Pipe;
+#define MAX_PIPE 2048
+static Pipe *pipes; static int npipe;
+static bool msaa_on;
+static int built_mode = -1;
+static double enh_scale = -1;
+int mt_enhance_mode = -1;              /* 0 = stock, 1 = MSAA + post, 2 = + MetalFX (default) */
 static int tgt_w, tgt_h, game_w, game_h;
 static id<MTLCommandBuffer> cb;
 static id<MTLRenderCommandEncoder> enc;
@@ -217,44 +301,88 @@ static void new_cb(void) {
 }
 static void end_pass(void) { if (enc) { [enc endEncoding]; enc = nil; } st_bound = false; }
 
-/* target size: the game's display mode scaled up to the window's pixels (as gl.c ensure_fbo) */
+static id<MTLTexture> make_tex(int w, int h, MTLPixelFormat fmt, MTLTextureUsage usage) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
+    d.usage = usage; d.storageMode = MTLStorageModePrivate;
+    return [dev newTextureWithDescriptor:d];
+}
+/* output size: the game's display mode scaled to the window's pixels (as gl.c ensure_fbo).
+   With enhancement on, the internal render target is render_scale of that (MetalFX restores it). */
 static void target_size(int *tw, int *th, int *gw, int *gh) {
     int w, h; main_window_size(&w, &h);
     int ww = 0, wh = 0;
     SDL_GetWindowSizeInPixels(main_sdl_window(), &ww, &wh);
     double k = fmin((double)ww / w, (double)wh / h);
-    static double scale = -1;
-    if (scale < 0) { const char *e = getenv("NFS_RENDER_SCALE"); scale = e && atof(e) > 0 ? atof(e) : 0; }
-    if (scale > 0) k = scale;
     if (k < 1) k = 1;
     int x = (int)lround(w * k), y = (int)lround(h * k);
     if (x > 8192 || y > 8192) { double f = fmin(8192.0 / x, 8192.0 / y); x = (int)(x * f); y = (int)(y * f); }
     *tw = x; *th = y; *gw = w; *gh = h;
 }
 static void ensure_target(void) {
+    if (mt_enhance_mode < 0) {
+        const char *e = getenv("NFS_ENHANCE");
+        mt_enhance_mode = e && *e ? atoi(e) : 2;
+        if (mt_enhance_mode < 0 || mt_enhance_mode > 2) mt_enhance_mode = 2;
+        e = getenv("NFS_RENDER_SCALE");
+        enh_scale = e && atof(e) > 0.4 ? atof(e) : 0.85;
+        if (enh_scale > 1) enh_scale = 1;
+        LOG("quality enhancement: mode %d (0=stock, 1=MSAA+post, 2=+MetalFX), internal scale %.2f", mt_enhance_mode, enh_scale);
+    }
     int tw, th, gw, gh; target_size(&tw, &th, &gw, &gh);
-    if (tgt_color && tw == tgt_w && th == tgt_h && gw == game_w && gh == game_h) return;
+    bool msaa = mt_enhance_mode > 0;
+    double q = mt_enhance_mode == 2 ? enh_scale : 1.0;
+    int rw = msaa ? ((int)lround(tw * q) + 3) & ~3 : tw;
+    int rh = msaa ? ((int)lround(th * q) + 3) & ~3 : th;
+    if (tgt_color && rw == tgt_w && rh == tgt_h && gw == game_w && gh == game_h && msaa == msaa_on && mt_enhance_mode == built_mode) return;
     end_pass();
-    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:tw height:th mipmapped:NO];
-    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-    d.storageMode = MTLStorageModePrivate;
-    tgt_color = [dev newTextureWithDescriptor:d];
-    d.pixelFormat = MTLPixelFormatDepth32Float;
-    d.usage = MTLTextureUsageRenderTarget;
-    tgt_depth = [dev newTextureWithDescriptor:d];
-    tgt_w = tw; tgt_h = th; game_w = gw; game_h = gh;
-    LOG("render target %dx%d for game resolution %dx%d (Metal)", tw, th, gw, gh);
+    if (msaa != msaa_on) { npipe = 0; memset(clear_pipes, 0, sizeof clear_pipes); }
+    msaa_on = msaa; built_mode = mt_enhance_mode;
+    tgt_w = rw; tgt_h = rh; game_w = gw; game_h = gh;
+    fx_scaler = nil; fx_in_w = fx_out_w = 0;
+    tgt_color = make_tex(rw, rh, MTLPixelFormatRGBA8Unorm, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    tgt_depth = make_tex(rw, rh, MTLPixelFormatDepth32Float, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    msaa_color = msaa_depth = nil;
+    if (msaa) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:rw height:rh mipmapped:NO];
+        d.textureType = MTLTextureType2DMultisample; d.sampleCount = 4;
+        d.usage = MTLTextureUsageRenderTarget; d.storageMode = MTLStorageModePrivate;
+        msaa_color = [dev newTextureWithDescriptor:d];
+        d.pixelFormat = MTLPixelFormatDepth32Float;
+        msaa_depth = [dev newTextureWithDescriptor:d];
+        int w2 = (rw + 1) / 2, h2 = (rh + 1) / 2, w4 = (rw + 3) / 4, h4 = (rh + 3) / 4;
+        MTLTextureUsage u = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        ao_tex = make_tex(w2, h2, MTLPixelFormatRGBA16Float, u);
+        bloom_a = make_tex(w2, h2, MTLPixelFormatRGBA16Float, u);
+        bloom_b = make_tex(w2, h2, MTLPixelFormatRGBA16Float, u);
+        bloom_q1 = make_tex(w4, h4, MTLPixelFormatRGBA16Float, u);
+        bloom_q2 = make_tex(w4, h4, MTLPixelFormatRGBA16Float, u);
+        pp_tex = make_tex(rw, rh, MTLPixelFormatRGBA16Float, u);
+    } else {
+        ao_tex = bloom_a = bloom_b = bloom_q1 = bloom_q2 = pp_tex = sr_tex = nil;
+    }
+    LOG("render target %dx%d for game resolution %dx%d (Metal%s)", rw, rh, gw, gh, msaa ? ", 4x MSAA" : "");
 }
 static void begin_pass(void) {
     if (enc) return;
     ensure_target();
     MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
-    p.colorAttachments[0].texture = tgt_color;
-    p.colorAttachments[0].loadAction = MTLLoadActionLoad;
-    p.colorAttachments[0].storeAction = MTLStoreActionStore;
-    p.depthAttachment.texture = tgt_depth;
-    p.depthAttachment.loadAction = MTLLoadActionLoad;
-    p.depthAttachment.storeAction = MTLStoreActionStore;
+    if (msaa_on) {
+        p.colorAttachments[0].texture = msaa_color;
+        p.colorAttachments[0].resolveTexture = tgt_color;
+        p.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        p.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        p.depthAttachment.texture = msaa_depth;
+        p.depthAttachment.resolveTexture = tgt_depth;
+        p.depthAttachment.loadAction = MTLLoadActionLoad;
+        p.depthAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+    } else {
+        p.colorAttachments[0].texture = tgt_color;
+        p.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        p.colorAttachments[0].storeAction = MTLStoreActionStore;
+        p.depthAttachment.texture = tgt_depth;
+        p.depthAttachment.loadAction = MTLLoadActionLoad;
+        p.depthAttachment.storeAction = MTLStoreActionStore;
+    }
     enc = [cb renderCommandEncoderWithDescriptor:p];
     st_bound = false;
 }
@@ -295,9 +423,6 @@ static void setup(void) {
 }
 
 /* ---------------- pipelines and states ---------------- */
-typedef struct Pipe { int key[RB_NKEY]; uint32_t blend[4]; int mask; id<MTLRenderPipelineState> ps; } Pipe;
-#define MAX_PIPE 2048
-static Pipe *pipes; static int npipe;
 static MTLBlendFactor blend_factor(uint32_t f, bool src) {
     switch (f) {
     case 0: return MTLBlendFactorZero; case 1: return MTLBlendFactorSourceAlpha;
@@ -316,6 +441,7 @@ static id<MTLRenderPipelineState> make_pipe(id<MTLFunction> vs, id<MTLFunction> 
     d.vertexFunction = vs; d.fragmentFunction = fs;
     d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
     d.colorAttachments[0].writeMask = write_mask(mask);
+    d.sampleCount = msaa_on ? 4 : 1;
     if (blend && !(blend[0] == 4 && blend[1] == 0 && blend[2] == 4 && blend[3] == 0)) {
         d.colorAttachments[0].blendingEnabled = YES;
         d.colorAttachments[0].sourceRGBBlendFactor = blend_factor(blend[0], true);
@@ -503,7 +629,6 @@ static void mt_draw(int prim, const float *v, int n) {
     MTLPrimitiveType pt = prim == RB_LINES ? MTLPrimitiveTypeLine : prim == RB_POINTS ? MTLPrimitiveTypePoint : MTLPrimitiveTypeTriangle;
     [enc drawPrimitives:pt vertexStart:0 vertexCount:n];
 }
-static id<MTLRenderPipelineState> clear_pipes[4][2];   /* [color mask][depth] */
 static void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, float rw, float rh) {
     QV q[6] = {{{x0, y0}, {u0, v0}}, {{x1, y0}, {u1, v0}}, {{x1, y1}, {u1, v1}}, {{x0, y0}, {u0, v0}}, {{x1, y1}, {u1, v1}}, {{x0, y1}, {u0, v1}}};
     float res[2] = {rw, rh};
@@ -567,6 +692,112 @@ static void mt_blit(const uint8_t *img, int x, int y, int w, int h, bool keyed, 
     float v0 = origin_lower ? 1 : 0, v1 = origin_lower ? 0 : 1;
     quad(x, y0, x + w, y1, 0, v0, 1, v1, win_w, win_h);
     st_bound = false;
+}
+
+/* ---------------- quality enhancement passes ---------------- */
+static id<MTLRenderPipelineState> make_post_pipe(id<MTLFunction> fs, MTLPixelFormat fmt) {
+    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = f_vs_quad; d.fragmentFunction = fs;
+    d.colorAttachments[0].pixelFormat = fmt; d.sampleCount = 1;
+    NSError *err = nil;
+    id<MTLRenderPipelineState> ps = [dev newRenderPipelineStateWithDescriptor:d error:&err];
+    if (!ps) fatal("Metal post pipeline: %s", err.localizedDescription.UTF8String);
+    return ps;
+}
+static void post_quad(id<MTLRenderPipelineState> ps, id<MTLTexture> dst, const PPU *u, int ntex, id<MTLTexture> __strong *tex) {
+    MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
+    p.colorAttachments[0].texture = dst;
+    p.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    p.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> pe = [cb renderCommandEncoderWithDescriptor:p];
+    id<MTLRenderCommandEncoder> prev = enc;
+    enc = pe;
+    [pe setRenderPipelineState:ps];
+    [pe setViewport:(MTLViewport){0, 0, dst.width, dst.height, 0, 1}];
+    for (int i = 0; i < ntex; i++) {
+        [pe setFragmentTexture:tex[i] atIndex:i];
+        [pe setFragmentSamplerState:sampler_linear_clamp() atIndex:i];
+    }
+    [pe setFragmentBytes:(void *)u length:sizeof *u atIndex:0];
+    quad(0, 0, dst.width, dst.height, 0, 0, 1, 1, dst.width, dst.height);
+    enc = prev;
+    [pe endEncoding];
+}
+static void ensure_scaler(int dw, int dh) {
+    if (fx_scaler && fx_in_w == tgt_w && fx_in_h == tgt_h && fx_out_w == dw && fx_out_h == dh) return;
+    fx_in_w = tgt_w; fx_in_h = tgt_h; fx_out_w = dw; fx_out_h = dh;
+    fx_scaler = nil; sr_tex = nil;
+    if (![MTLFXSpatialScalerDescriptor supportsDevice:dev]) {
+        LOG("MetalFX spatial scaler unsupported: using bilinear upscale"); return;
+    }
+    MTLFXSpatialScalerDescriptor *d = [MTLFXSpatialScalerDescriptor new];
+    d.inputWidth = tgt_w; d.inputHeight = tgt_h; d.outputWidth = dw; d.outputHeight = dh;
+    d.colorTextureFormat = MTLPixelFormatRGBA16Float;
+    d.outputTextureFormat = MTLPixelFormatBGRA8Unorm;
+    d.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;
+    id<MTLFXSpatialScaler> sc = [d newSpatialScalerWithDevice:dev];
+    if (!sc) { LOG("MetalFX spatial scaler creation failed: using bilinear upscale"); return; }
+    fx_scaler = sc;
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:dw height:dh mipmapped:NO];
+    td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | sc.outputTextureUsage;
+    td.storageMode = MTLStorageModePrivate;
+    sr_tex = [dev newTextureWithDescriptor:td];
+    LOG("MetalFX spatial scaler: %dx%d -> %dx%d (perceptual, 4x MSAA input)", tgt_w, tgt_h, dw, dh);
+}
+/* SSAO + two-level bloom + ACES composite + optional MetalFX; returns the texture to present */
+static id<MTLTexture> run_enhance(int dw, int dh, const float inv[3]) {
+    if (!ps_ssao) {
+        ps_ssao = make_post_pipe(fn(@"fs_ssao"), MTLPixelFormatRGBA16Float);
+        ps_bloom_pre = make_post_pipe(fn(@"fs_bloom_pre"), MTLPixelFormatRGBA16Float);
+        ps_blur = make_post_pipe(fn(@"fs_blur"), MTLPixelFormatRGBA16Float);
+        ps_composite = make_post_pipe(fn(@"fs_composite"), MTLPixelFormatRGBA16Float);
+        ps_finish = make_post_pipe(fn(@"fs_finish"), MTLPixelFormatBGRA8Unorm);
+    }
+    PPU u; memset(&u, 0, sizeof u);
+    memcpy(u.gamma, inv, 3 * sizeof(float)); u.gamma[3] = 1.0f;
+    u.out_size[0] = dw; u.out_size[1] = dh;
+    u.seed = (float)(serial & 255);
+
+    int w2 = (int)ao_tex.width, h2 = (int)ao_tex.height;
+    int w4 = (int)bloom_q1.width, h4 = (int)bloom_q1.height;
+    u.inv_res[0] = 1.0 / tgt_w; u.inv_res[1] = 1.0 / tgt_h;
+    u.strength = 1.35f;
+    id<MTLTexture> dt[1] = {tgt_depth};
+    post_quad(ps_ssao, ao_tex, &u, 1, dt);
+
+    u.strength = 0.75f;
+    id<MTLTexture> ct[1] = {tgt_color};
+    post_quad(ps_bloom_pre, bloom_a, &u, 1, ct);
+
+    u.strength = 1.0f; u.inv_res[0] = 1.0 / w2; u.inv_res[1] = 1.0 / h2;
+    id<MTLTexture> bt[1] = {bloom_a}; post_quad(ps_blur, bloom_b, &u, 1, bt);
+    bt[0] = bloom_b; post_quad(ps_blur, bloom_a, &u, 1, bt);
+
+    u.inv_res[0] = 1.0 / w4; u.inv_res[1] = 1.0 / h4;
+    bt[0] = bloom_a; post_quad(ps_blur, bloom_q1, &u, 1, bt);
+    u.strength = 0.0f;
+    bt[0] = bloom_q1; post_quad(ps_blur, bloom_q2, &u, 1, bt);
+    u.strength = 1.0f;
+    bt[0] = bloom_q2; post_quad(ps_blur, bloom_q1, &u, 1, bt);
+    bt[0] = bloom_q1; post_quad(ps_blur, bloom_q2, &u, 1, bt);
+
+    u.inv_res[0] = 1.0 / w2; u.inv_res[1] = 1.0 / h2; u.strength = 0.0f;
+    id<MTLTexture> comp[4] = {tgt_color, ao_tex, bloom_a, bloom_q2};
+    post_quad(ps_composite, pp_tex, &u, 4, comp);
+
+    if (mt_enhance_mode == 2) {
+        ensure_scaler(dw, dh);
+        if (fx_scaler && sr_tex) {
+            fx_scaler.colorTexture = pp_tex;
+            fx_scaler.inputContentWidth = tgt_w;
+            fx_scaler.inputContentHeight = tgt_h;
+            fx_scaler.outputTexture = sr_tex;
+            [fx_scaler encodeToCommandBuffer:cb];
+            return sr_tex;
+        }
+        return pp_tex;   /* fallback: bilinear upscale in the final pass */
+    }
+    return pp_tex;
 }
 
 /* ---------------- frames ---------------- */
@@ -635,6 +866,15 @@ static void mt_present(void) {
             if (d > 0) { struct timespec ts = {0, (long)(d * 1e9)}; nanosleep(&ts, NULL); }
         }
         if (dr) {
+            /* fit, keep aspect (as the GL present) */
+            int dw = ww, dh = (int)((long)ww * tgt_h / tgt_w);
+            if (dh > wh) { dh = wh; dw = (int)((long)wh * tgt_w / tgt_h); }
+            int dx = (ww - dw) / 2, dy = (wh - dh) / 2;
+            float inv[4] = {1, 1, 1, 1};
+            bool glide_gamma(float inv[3]);
+            bool has_gamma = glide_gamma(inv);
+            id<MTLTexture> src_tex = tgt_color;
+            if (mt_enhance_mode > 0) src_tex = run_enhance(dw, dh, inv);
             MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
             p.colorAttachments[0].texture = dr.texture;
             p.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -660,21 +900,23 @@ static void mt_present(void) {
                 ps_hud = [dev newRenderPipelineStateWithDescriptor:d error:&err];
                 if (!ps_img || !ps_hud) fatal("Metal present pipeline: %s", err.localizedDescription.UTF8String);
             }
-            /* fit, keep aspect (as the GL present) */
-            int dw = ww, dh = (int)((long)ww * tgt_h / tgt_w);
-            if (dh > wh) { dh = wh; dw = (int)((long)wh * tgt_w / tgt_h); }
-            int dx = (ww - dw) / 2, dy = (wh - dh) / 2;
             enc = e;
-            float inv[4] = {1, 1, 1, 1};
-            bool glide_gamma(float inv[3]);
-            if (glide_gamma(inv)) { [e setRenderPipelineState:ps_gamma]; [e setFragmentBytes:inv length:sizeof inv atIndex:0]; }
-            else [e setRenderPipelineState:ps_img];
             [e setViewport:(MTLViewport){0, 0, ww, wh, 0, 1}];
-            [e setFragmentTexture:tgt_color atIndex:0];
+            if (mt_enhance_mode > 0) {
+                PPU fu; memset(&fu, 0, sizeof fu);
+                fu.inv_res[0] = 1.0 / dw; fu.inv_res[1] = 1.0 / dh;
+                fu.out_size[0] = dw; fu.out_size[1] = dh;
+                fu.seed = (float)(serial & 255);
+                [e setRenderPipelineState:ps_finish];
+                [e setFragmentBytes:&fu length:sizeof fu atIndex:0];
+            } else if (has_gamma) { [e setRenderPipelineState:ps_gamma]; [e setFragmentBytes:inv length:sizeof inv atIndex:0]; }
+            else [e setRenderPipelineState:ps_img];
+            [e setFragmentTexture:src_tex atIndex:0];
             [e setFragmentSamplerState:sampler_linear_clamp() atIndex:0];
             quad(dx, dy, dx + dw, dy + dh, 0, 0, 1, 1, ww, wh);
             int hx, hy, hw, hh;
-            const uint8_t *hp = hud_panel(ww, wh, game_w, game_h, tgt_w, tgt_h, "Glide 3 → Metal", &hx, &hy, &hw, &hh);
+            const char *tag = mt_enhance_mode == 2 ? "Glide 3 → Metal FX" : mt_enhance_mode == 1 ? "Glide 3 → Metal HD" : "Glide 3 → Metal";
+            const uint8_t *hp = hud_panel(ww, wh, game_w, game_h, tgt_w, tgt_h, tag, &hx, &hy, &hw, &hh);
             if (hp) {
                 MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:hw height:hh mipmapped:NO];
                 d.storageMode = MTLStorageModeShared; d.usage = MTLTextureUsageShaderRead;
