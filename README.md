@@ -185,9 +185,21 @@ NFS_WIDE=0 "$APP/Contents/MacOS/nfspu" "$APP/Contents/Resources/game"           
 3. **MetalFX 空间超分**：`MTLFXSpatialScaler`（perceptual）把内部分辨率重建到目标输出分辨率，不需要运动矢量，兼容自研 Glide 翻译管线；
 4. **高分辨率收尾**：CAS 自适应锐化、轻微暗角与细颗粒，最后叠加独立的 HUD 位图（文字保持锐利）。
 
-- 默认内部渲染比例 **0.85**（如输出 2560×1600 时内部 2176×1360，再经 MetalFX 重建到 2560×1600），实测 Apple M4 / macOS 27.3 稳定 60 FPS、GPU 占用约 44%。`NFS_RENDER_SCALE` 可调整内部比例（0.4～1.0）。
-- `NFS_ENHANCE` 或 **Cmd+E** 切换档位：`2` 全开（默认，HUD 显示 `Glide 3 → Metal FX`）、`1` 仅 MSAA + 后处理原生输出（`Glide 3 → Metal HD`）、`0` 完全关闭回到原始管线。
-- 需要 macOS 13+ 且支持 MetalFX 的 Apple Silicon；若设备不支持空间超分，会自动退回双线性放大而不影响启动。
+- 默认内部渲染比例 **0.85**（如输出 2560×1600 时内部 2176×1360，再经 MetalFX 重建到 2560×1600），实测 Apple M4 / macOS 27.3 稳定 60 FPS、GPU 占用约 44%。`NFS_RENDER_SCALE` 可调整内部比例（有效范围 `>0.4` 且 `≤1.0`，超出则取 0.85 / 1.0），**仅在 `NFS_ENHANCE=2` 时生效**：调低更省 GPU、调高更锐利。
+- `NFS_ENHANCE` 档位：`2` 全开（默认，HUD 显示 `Glide 3 → Metal FX`）、`1` 仅 4× MSAA + 后处理、原生全分辨率输出（`Glide 3 → Metal HD`）、`0` 完全关闭回到原始管线（`Glide 3 → Metal`）。环境变量**只在启动时读取一次**；运行中想切换请按 **Cmd+E**，循环顺序为 全开 → 原始 → 原生 → 全开。
+- 调整方法（两种）：
+  1. 游戏内随时按 **Cmd+E**，HUD 左上角标题即时显示当前档位，无需重启；
+  2. 终端带环境变量启动主程序（`open` 或 Finder 双击不会传递环境变量）：
+
+```sh
+APP="/Applications/NFS Porsche 中文版.app"
+NFS_ENHANCE=2 NFS_RENDER_SCALE=1.0 "$APP/Contents/MacOS/nfspu"  # M3/M4 拉满内部渲染
+NFS_ENHANCE=1 "$APP/Contents/MacOS/nfspu"                         # 原生全分辨率 + MSAA/后处理
+NFS_ENHANCE=0 "$APP/Contents/MacOS/nfspu"                         # 完全关闭增强
+NFS_ENHANCE=2 NFS_RENDER_SCALE=0.65 "$APP/Contents/MacOS/nfspu"  # M1/M2 省 GPU
+```
+
+- **系统与图形 API 要求**：Apple Silicon（M1 及更新）、**macOS 13.0 或更新**、**Metal 3 + MetalFX**（`MTLFXSpatialScaler` 自 macOS 13 提供，二进制强链接 `MetalFX.framework`；**不需要 Metal 4 或 macOS 26/27**，也没有使用 Metal 4 专属的时序超分/帧插值 API）。若设备不支持空间超分，会自动退回双线性放大而不影响启动。M1/M2 建议菜单选 1280×720～1920×1080 或降低 `NFS_RENDER_SCALE`；M3/M4/M5 可直接全开 2560×1600 + 0.85～1.0。
 
 ## 快捷键
 
