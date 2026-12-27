@@ -338,20 +338,34 @@ static double screen_visible_aspect(void) {
     const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
     return dm && dm->h ? (double)dm->w / dm->h : 16.0 / 10.0;
 }
-/* The Glide driver's only wide mode (856x480, 16:9) is resized to the Mac display's shape at height
-   480: the game lists it in its menu and lays out its HUD for it, so a wide screen gets no black
-   bars and a large HUD (the image itself is rendered at window resolution anyway). */
+/* The Glide driver's only wide mode (856x480, 16:9) is resized to a high-resolution
+   wide mode matching the Mac display (default 1600 px tall, i.e. 2560x1600 on a 16:10
+   MacBook), or to NFS_WIDE_RES=WxH (e.g. 1920x1080, 2560x1440). The game lists this
+   mode in its menu and lays out its HUD for it, so a wide screen gets no black bars
+   and the 3D scene is genuinely rendered at the higher resolution. */
 void glide_set_wide_mode(uint32_t driver_base) {
-    /* the visible full-screen area: on MacBooks with a notch macOS puts full-screen apps below it */
-    double aspect = screen_visible_aspect();
-    const char *e = getenv("NFS_WIDE_ASPECT"); if (e && atof(e) > 1) aspect = atof(e);
-    int h = 480, w = (int)(h * aspect / 4 + 0.5) * 4;
+    /* default 2560x1600 (16:10, fills a modern MacBook's visible area);
+       NFS_WIDE_ASPECT=<number|display> or NFS_WIDE_RES=WxH can override */
+    int h = 1600, w = 2560, rw = 0, rh = 0;
+    double aspect = 1.6;
+    const char *e = getenv("NFS_WIDE_ASPECT");
+    if (e && *e && !strcmp(e, "display")) aspect = screen_visible_aspect();
+    else if (e && atof(e) > 1) aspect = atof(e);
+    if (aspect != 1.6) w = (int)(h * aspect / 4 + 0.5) * 4;
+    const char *res = getenv("NFS_WIDE_RES");
+    if (res && *res) {
+        if (sscanf(res, "%dx%d", &rw, &rh) == 2 &&
+            rw >= 640 && rh >= 480 && rw <= 8192 && rh <= 8192) {
+            w = (rw + 3) & ~3; h = (rh + 3) & ~3;
+            aspect = (double)w / h;
+        } else LOG("NFS_WIDE_RES ignored (expected WxH, e.g. 1920x1080)");
+    }
     if (w < 640) return;   /* not a wide display */
     uint32_t rec = driver_base + 0x140e0 + 40 * 10;   /* THRASH mode 11 = Glide resolution 0xa */
     if (rd32(rec + 16) != 856 || rd32(rec + 20) != 480 || rd32(driver_base + 0x14410 + 4 * 11) != 0xa) {
         LOG("Glide driver mode table not as expected: wide mode left alone"); return;
     }
-    wr32(rec + 16, w);
+    wr32(rec + 16, w); wr32(rec + 20, h);
     RES[0xa][0] = w; RES[0xa][1] = h;
     LOG("wide mode: %dx%d (display aspect %.3f)", w, h, aspect);
 }
